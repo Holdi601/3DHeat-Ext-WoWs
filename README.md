@@ -129,8 +129,8 @@ switches that off. All options, as the program prints them:
 
 ## Catalogue and model pack
 
-With the game installed, `heat3d-wows-replay catalog` writes every ship, shell
-and torpedo with names and numbers, and `heat3d-wows-replay models` writes each
+With the game installed, `heat3d-wows-replay catalog` writes every ship, shell,
+torpedo, consumable and upgrade with names and numbers, and `heat3d-wows-replay models` writes each
 ship's armour model (hull and plates by thickness) for the viewer; both stay on
 your machine. See [Catalogue and models](docs/catalog-models.md).
 

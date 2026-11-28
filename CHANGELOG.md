@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- The catalogue (`catalog`) also lists every consumable (`gadget`: its kind, reload, duration and
+  charges) and every upgrade (`equipment`: its slot, tiers and ship classes), with the game's English
+  names.
+- New-content hooks for the extractor kit: the catalogue and the model pack as content made from the
+  newest build's package index (`contents`, `extract_content`), and the install's item ids by kind
+  (`catalog_items`: ships, shells and torpedoes, consumables, upgrades), so new ships and consumables
+  after a game update are listed by id.
+
 ## 0.3.0
 
 - Its own icon: the 3DHeat cube with a text badge for its game (letters in 3DHeat's colours), as the

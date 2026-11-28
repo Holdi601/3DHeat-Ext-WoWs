@@ -50,7 +50,7 @@ def _install_verb(argv: list[str]) -> int:
 
     verb = argv[0]
     ap = argparse.ArgumentParser(prog=f"heat3d-wows-replay {verb}", description=(
-        "every ship, shell and torpedo with names and numbers (catalog.json)" if verb == "catalog" else
+        "every ship, shell, torpedo, consumable and upgrade with names and numbers (catalog.json)" if verb == "catalog" else
         "each ship's armour model as a local model pack for the viewer (model-pack.json + one .glb each)"))
     ap.add_argument("-o", "--out", help="where to write (default under $HEAT3D_LEVELS, else the current folder)")
     ap.add_argument("--game", help="the World of Warships folder (default: found in the Steam libraries and X:/Games)")
@@ -66,8 +66,9 @@ def _install_verb(argv: list[str]) -> int:
     if verb == "catalog":
         out = Path(args.out) if args.out else _levels("wows", "catalog.json")
         c = shippack.write_catalog(game, out, source=source)
-        ships = sum(1 for i in c["items"] if i["kind"] == "vehicle")
-        print(f"{out}: {ships} ships, {len(c['items']) - ships} shells, torpedoes and bombs (build {c['gameBuild']})")
+        n = {k: len(v) for k, v in shippack.item_ids(c).items()}
+        print(f"{out}: {n.get('vehicle', 0)} ships, {n.get('weapon', 0)} shells, torpedoes and bombs, "
+              f"{n.get('gadget', 0)} consumables, {n.get('equipment', 0)} upgrades (build {c['gameBuild']})")
         return 0
     out = Path(args.out) if args.out else _levels("model-packs", "wows")
     out.mkdir(parents=True, exist_ok=True)

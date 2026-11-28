@@ -55,3 +55,47 @@ def test_messages(tmp_path):
     pk = Pk()
     pk.build = build
     assert gamefiles.messages(pk) == {"IDS_PJSB010": "Nagato \u00e9"}
+
+
+def test_catalog_consumables_and_upgrades():
+    gp = {
+        "PCY009_CrashCrewPremium": {"typeinfo": {"type": "Ability", "species": None, "nation": "Common"},
+                                    "index": "PCY009", "id": 7,
+                                    "B_Gold": {"consumableType": "crashCrew", "reloadTime": 80.0, "workTime": 25.0,
+                                               "numConsumables": -1, "isFake": False}},
+        "PCM086_Autonomy_Mod_II": {"typeinfo": {"type": "Modernization", "species": None, "nation": "Common"},
+                                   "index": "PCM086", "id": 8, "slot": 5, "shiplevel": [9, 10, 11],
+                                   "shiptype": ["Submarine"]},
+    }
+    texts = {"IDS_DOCK_CONSUME_TITLE_PCY009_CRASHCREWPREMIUM": "Damage Control Party",
+             "IDS_TITLE_PCM086_AUTONOMY_MOD_II": "Dive Capacity Modification 2"}
+    c = shippack.build_catalog(gp, texts)
+    gadget, upgrade = c["items"]
+    assert (gadget["kind"], gadget["name"], gadget["class"]) == ("gadget", "Damage Control Party", "crashCrew")
+    assert gadget["numbers"] == {"reload": 80.0, "duration": 25.0, "charges": -1}
+    assert (upgrade["kind"], upgrade["name"], upgrade["group"]) == ("equipment", "Dive Capacity Modification 2", "submarine")
+    assert upgrade["numbers"] == {"slot": 5} and upgrade["tiers"] == [9, 10, 11]
+    assert shippack.item_ids(c) == {"gadget": ["PCY009_CrashCrewPremium"], "equipment": ["PCM086_Autonomy_Mod_II"]}
+
+
+def test_content_hooks(tmp_path, monkeypatch):
+    import json
+
+    from heat3d_ext_wows import standalone_spec
+
+    game = tmp_path / "game"
+    assert standalone_spec._contents(game) == []
+    build = game / "bin" / "123"
+    (build / "idx").mkdir(parents=True)
+    (build / "idx" / "a.idx").write_bytes(b"ISFP")
+    cat, models = standalone_spec._contents(game)
+    assert (cat.id, cat.kind, models.id, models.kind) == ("catalog", "catalog", "models", "models")
+    assert cat.sources == [build / "idx" / "a.idx"]
+    catalog = shippack.build_catalog({"PCY009_X": {"typeinfo": {"type": "Ability"}, "a": {"consumableType": "x"}}},
+                                     {}, game_build="123")
+    monkeypatch.setattr(shippack, "install_catalog", lambda g, source="": catalog)
+    out = tmp_path / "levels" / "wows"
+    assert standalone_spec._extract_content(game, cat, out, lambda t: None) == [out / "catalog.json"]
+    assert json.loads((out / "catalog.json").read_text(encoding="utf-8"))["gameBuild"] == "123"
+    assert standalone_spec._catalog_items(game) == standalone_spec._extracted_items(out) == {"gadget": ["PCY009_X"]}
+    assert standalone_spec._extracted_items(tmp_path) == {}

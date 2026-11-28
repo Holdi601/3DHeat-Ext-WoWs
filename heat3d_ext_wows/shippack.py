@@ -2,8 +2,9 @@
 World of Warships' catalogue and local model pack, from your own install.
 
 `catalog`: every ship (name, class, nation, tier, group, size, speed, health) and every shell, torpedo and bomb
-(calibre, kind, damage, speed, penetration numbers) of the parameter table, with the game's English names, in the
-viewer's catalogue format (`3dheat-catalog`, version 1).
+(calibre, kind, damage, speed, penetration numbers) of the parameter table, every consumable (`gadget`: its kind,
+reload, duration and charges) and every upgrade (`equipment`: its slot, tiers and ship classes), with the game's
+English names, in the viewer's catalogue format (`3dheat-catalog`, version 1).
 
 `models`: each ship's armour model (the hull, deck, belts, bulkheads, barbettes and superstructure plates the game
 uses to resolve hits), scaled to metres, as one `.glb` per ship plus `model-pack.json`. The drawn hull (`hull`) is
@@ -32,6 +33,8 @@ PROJECTILE_NUMBERS = {"bulletDiametr": "calibre", "alphaDamage": "damage", "bull
                       "bulletMass": "mass", "bulletKrupp": "krupp", "alphaPiercingHE": "hePenetration",
                       "bulletDetonatorThreshold": "fuseThreshold", "bulletRicochetAt": "ricochetAt",
                       "bulletAlwaysRicochetAt": "alwaysRicochetAt", "maxDist": "range"}
+CONSUMABLE_NUMBERS = {"reloadTime": "reload", "workTime": "duration", "numConsumables": "charges",
+                      "preparationTime": "preparation", "distShip": "shipRange", "distTorpedo": "torpedoRange"}
 
 
 def _ships(gp: dict) -> dict[str, dict]:
@@ -80,8 +83,62 @@ def build_catalog(gp: dict, texts: dict[str, str], *, game_build: str = "", sour
             "class": str(p["typeinfo"].get("species", "")).lower(), "group": p.get("ammoType", ""),
             "nation": p["typeinfo"].get("nation", ""), "aliases": [index], "model": "", "numbers": numbers,
         })
+    items += _consumables(gp, texts) + _upgrades(gp, texts)
     return {"format": "3dheat-catalog", "version": 1, "game": GAME, "gameBuild": game_build, "source": source,
             "items": items}
+
+
+def _typed(gp: dict, kind: str) -> dict[str, dict]:
+    return {k: v for k, v in gp.items() if isinstance(v, dict) and (v.get("typeinfo") or {}).get("type") == kind}
+
+
+def _text(texts: dict[str, str], key: str, fallback: str) -> str:
+    return (texts.get(key) or fallback).replace(" ", " ")
+
+
+def _consumables(gp: dict, texts: dict[str, str]) -> list[dict]:
+    """Every consumable (the parameter table's `Ability` entries) as a `gadget`: its kind and numbers."""
+    out = []
+    for key, a in sorted(_typed(gp, "Ability").items()):
+        variant = next((v for v in a.values() if isinstance(v, dict) and "consumableType" in v), {})
+        numbers = {n: variant[k] for k, n in CONSUMABLE_NUMBERS.items()
+                   if isinstance(variant.get(k), (int, float)) and not isinstance(variant.get(k), bool)}
+        name = _text(texts, f"IDS_DOCK_CONSUME_TITLE_{key.upper()}", key.split("_", 1)[-1])
+        out.append({
+            "id": key, "key": name, "kind": "gadget", "name": name,
+            "class": str(variant.get("consumableType", "")), "group": a["typeinfo"].get("nation", ""),
+            "nation": "", "aliases": [a.get("index", ""), str(a.get("id", ""))], "model": "", "numbers": numbers,
+        })
+    return out
+
+
+def _upgrades(gp: dict, texts: dict[str, str]) -> list[dict]:
+    """Every upgrade (`Modernization`) as `equipment`: its slot, the tiers and ship classes it fits."""
+    out = []
+    for key, m in sorted(_typed(gp, "Modernization").items()):
+        name = _text(texts, f"IDS_TITLE_{key.upper()}", key.split("_", 1)[-1].replace("_", " "))
+        numbers = {"slot": m["slot"]} if isinstance(m.get("slot"), int) else {}
+        out.append({
+            "id": key, "key": name, "kind": "equipment", "name": name, "class": "upgrade",
+            "group": ",".join(SPECIES.get(s, str(s).lower()) for s in (m.get("shiptype") or [])),
+            "nation": "", "aliases": [m.get("index", ""), str(m.get("id", ""))], "model": "", "numbers": numbers,
+            "tiers": [t for t in (m.get("shiplevel") or []) if isinstance(t, int)],
+        })
+    return out
+
+
+def item_ids(catalog: dict) -> dict[str, list[str]]:
+    """The catalogue's item ids by kind (`vehicle` = ship, `weapon` = shell/torpedo/bomb, `gadget`, `equipment`)."""
+    out: dict[str, list[str]] = {}
+    for it in catalog.get("items", []):
+        out.setdefault(it.get("kind", ""), []).append(it["id"])
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def install_catalog(game: Path, *, source: str = "") -> dict:
+    """The catalogue the install holds now (not written)."""
+    pk = gamefiles.Packages(game)
+    return build_catalog(gamefiles.game_params(pk), gamefiles.messages(pk), game_build=pk.build.name, source=source)
 
 
 def ship_model(pk: gamefiles.Packages, ship: dict) -> tuple[packglb.Built, dict] | None:
@@ -152,8 +209,7 @@ def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None
 
 
 def write_catalog(game: Path, out: Path, *, source: str) -> dict:
-    pk = gamefiles.Packages(game)
-    catalog = build_catalog(gamefiles.game_params(pk), gamefiles.messages(pk), game_build=pk.build.name, source=source)
+    catalog = install_catalog(game, source=source)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(catalog, indent=1, ensure_ascii=False), encoding="utf-8")
     return catalog
