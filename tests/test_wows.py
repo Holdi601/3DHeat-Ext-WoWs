@@ -164,6 +164,28 @@ def test_the_command_writes_the_table_and_summary(tmp_path):
     assert doc["format"] == "heat3d-wows-match" and doc["player"] == "me"
 
 
+def test_every_row_says_its_map_side_by_where_its_team_spawned(tmp_path):
+    (tmp_path / "a.wowsreplay").write_bytes(replay())
+    out = tmp_path / "out"
+    assert main([str(tmp_path), "-o", str(out)]) == 0
+    t = pq.read_table(out / "99_testmap" / f"{ARENA}.parquet")
+    assert t.schema.field("mapSide").type == "int8"
+    assert {"mapSide", "mapSideFrom"} <= set(json.loads(t.schema.metadata[b"heat3d"])["columns"]["extra"])
+    # The allies start in the south (z 0 and -200: BigWorld's z is north), the enemy at z 300: side 1 the allies.
+    for row in t.select(["team", "mapSide", "mapSideFrom"]).to_pylist():
+        assert (row["mapSide"], row["mapSideFrom"]) == ({"ally": 1, "enemy": 2}[row["team"]], "spawn")
+    doc = json.loads((out / "99_testmap" / f"{ARENA}.match.json").read_text(encoding="utf-8"))
+    assert doc["selfCheck"]["mapSide"]["teams"] == {"1": ["ally"], "2": ["enemy"]}
+
+
+def test_the_side_follows_the_map_not_the_recording_player():
+    # The same battle recorded from the other side: the enemy's ship starts in the south now.
+    head = dict(HEADER, vehicles=[dict(v, relation={0: 2, 1: 2, 2: 0}[v["relation"]]) for v in HEADER["vehicles"]])
+    m = read(bw.encipher([head], stream(), KEY))
+    sides = {tm: s for tm, s in zip(m.rows["team"], m.rows["mapSide"])}
+    assert sides == {"enemy": 1, "ally": 2}
+
+
 def test_ship_names_file(tmp_path):
     (tmp_path / "a.wowsreplay").write_bytes(replay())
     names = tmp_path / "names.json"

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- Every row says which side of the map its team plays (`mapSide` 1 / 2, `mapSideFrom`): battles recorded
+  by different players line up, the same team assignment in Excel, Python or 3DHeat.
+- Side 1 is the team that starts in the south of the map (west, where the two starts lie east and west),
+  found from where each team's ships first appear; `team` stays `ally` / `enemy` of the recording player,
+  rows of no team get `mapSide` 0 (`unknown`). The rule is the one every 3DHeat replay reader uses
+  ([map sides](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md)).
+- The match document's `selfCheck.mapSide`: the rows per side and which team has each side.
+
 ## 0.4.0
 
 - The catalogue (`catalog`) also lists every consumable (`gadget`: its kind, reload, duration and

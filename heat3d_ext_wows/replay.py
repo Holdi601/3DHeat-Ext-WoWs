@@ -58,6 +58,7 @@ import numpy as np
 
 from . import bigworld as bw
 from . import kept
+from . import mapside
 from . import sidecar as sc
 from . import stream as st
 from .table import slug
@@ -106,6 +107,11 @@ COLUMNS = {
 #: turn).
 COLUMNS.update(pitch="f", roll="f")
 HINTS["columns"]["extra"] += ["pitch", "roll"]
+
+#: The side of the map each row's team plays (docs/table.md): 1 or 2 by the spawn rule (`mapside`), 0 for none.
+#: `team` is the recording player's view (ally, enemy); `mapSide` is the map's, the same in every battle.
+COLUMNS.update({mapside.SIDE: "i", mapside.SIDE_FROM: "s"})
+HINTS["columns"]["extra"] += [mapside.SIDE, mapside.SIDE_FROM]
 
 #: The class letter in a ship's index name (`PASB018`: P, nation A, S, class B).
 CLASSES = {"A": "aircraft carrier", "B": "battleship", "C": "cruiser", "D": "destroyer", "S": "submarine"}
@@ -488,7 +494,29 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
     m.summary["entities"] = entities
     m.messages, completeness = led.build(f"{slug(match_id)}.{sc.WHAT}.parquet")
     m.summary.setdefault("selfCheck", {}).update(completeness=completeness, **check)
+    m.summary["selfCheck"]["mapSide"] = map_side(m.rows)
     return m
+
+
+def map_side(rows: dict[str, list]) -> dict[str, Any]:
+    """
+    `mapSide` and `mapSideFrom` of every row by the spawn rule (`mapside`): where each team's ships first appear in
+    the battle (their `position` rows only: a shell's, a torpedo's or an impact's row shows no spawn). Written into
+    `rows`; returned is the match document's `selfCheck.mapSide`: rows per side and which team has each side.
+    """
+    east, south = mapside.world_ground(rows["x"], rows["y"], rows["z"], HINTS["axes"])
+    spawn = [e == "position" for e in rows["event"]]
+    side, fro = mapside.map_sides(rows["match"], rows["player"], rows["team"], east, south,
+                                  np.array([np.nan if t is None else t for t in rows["time"]], dtype=np.float64),
+                                  spawn_rows=spawn)
+    rows[mapside.SIDE], rows[mapside.SIDE_FROM] = side.tolist(), fro
+    teams: dict[str, set[str]] = {}
+    for team, v in zip(rows["team"], rows[mapside.SIDE]):
+        if v:
+            teams.setdefault(str(v), set()).add(str(team))
+    return {"rule": "spawn: where each team's ships first appear; side 1 the south (or west) team",
+            "rows": {str(k): n for k, n in sorted(Counter(rows[mapside.SIDE]).items())},
+            "teams": {k: sorted(v) for k, v in sorted(teams.items())}}
 
 
 #: Hit types of a shell that ended in the water (0), on land or an island (8, 32, 64): every other ended on a ship.
