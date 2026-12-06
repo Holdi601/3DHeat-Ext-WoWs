@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+- The far level (`lod2`) is light: the game's coarsest level with 600 to 8,000 triangles over the whole ship;
+  where the game has none, its coarsest level above that simplified part by part to about 8,000 triangles
+  (every part and joint kept). `lod0` (the game's finest whole) and `lod1` (the game's next) are unchanged.
+  A battleship's far level drops from about 36,000 to 8,000 triangles, a carrier's from 59,000.
+
 ## 0.6.0
 
 - `models` writes each ship as the game draws it instead of its armour shell: the hull sections with the

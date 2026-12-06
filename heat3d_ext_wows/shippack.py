@@ -178,9 +178,10 @@ class _Geometries:
 
 def built_from_levels(levels: list[shipvisual.Level], joints: dict) -> packglb.Built:
     """The pack's three levels from the game's: full = the finest whole, coarse = the game's next, far = the game's
-    first after it with at least `packglb.FAR_MIN` triangles; simplified from the level before only where the game
-    has no further level."""
-    picks = packglb.chain([lv.tris for lv in levels])
+    coarsest after it with `packglb.FAR_MIN` to `packglb.FAR_MAX` triangles (a light level for ships far away);
+    where the game has none, its coarsest with at least `FAR_MIN` simplified part by part to about `FAR_MAX`. Only
+    where the game has no further level at all is one simplified from the level before."""
+    picks, far_budget = packglb.chain([lv.tris for lv in levels], packglb.FAR_MIN, packglb.FAR_MAX)
     lods: list[packglb.Lod] = []
     for k in range(len(BUDGETS)):
         if k < len(picks):
@@ -189,12 +190,13 @@ def built_from_levels(levels: list[shipvisual.Level], joints: dict) -> packglb.B
             for p in lv.pieces:
                 pieces.setdefault(p.part, []).append((p.v, p.f))
             parts, cut = packglb.fit_parts(pieces)
+            if k == 2 and far_budget:
+                parts, cut = packglb.simplify_parts(parts, far_budget), True
             lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), cut, lv.source))
         else:
             prev = lods[-1]
-            parts = {}
-            for name, (v, f) in prev.parts.items():
-                parts[name] = packglb.simplify(v, f, max(12, len(f) // 3))
+            budget = min(packglb.FAR_MAX, max(packglb.FAR_MIN, prev.tris // 3))
+            parts = packglb.simplify_parts(prev.parts, budget)
             lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), True, prev.source))
     return packglb.Built(lods, joints={k: v for k, v in joints.items() if k in lods[0].parts})
 

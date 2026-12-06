@@ -29,8 +29,10 @@ secondary turrets (each turret turns about its own pivot, its guns elevate
 about theirs; an after turret is marked as built facing aft), AA mounts,
 directors, finders, radars, torpedo tubes and catapults. Rigging, rails and the
 flag pole are `aerial` (drawn, not counted in the ship's size). Three levels of
-detail, all the game's own: the finest whole, the game's next one, and the
-first after that with at least 600 triangles (`lod0`, `lod1`, `lod2`); a part
+detail: the game's finest whole (`lod0`), the game's next one (`lod1`), and a
+light far level (`lod2`): the game's coarsest level with 600 to 8,000
+triangles, or, where it has none, one simplified part by part to about 8,000;
+a part
 of more than 65,000 vertices is split (`hull`, `hull.2`, ...). Beside it, under
 `dm`, the armour plates the game resolves hits against, grouped by thickness in
 millimetres, so hits can be coloured by the plate they struck. Left out: the

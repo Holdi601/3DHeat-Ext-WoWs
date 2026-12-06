@@ -138,7 +138,8 @@ switches that off. All options, as the program prints them:
 With the game installed, `heat3d-wows-replay catalog` writes every ship, shell,
 torpedo, consumable and upgrade with names and numbers, and `heat3d-wows-replay models` writes each
 ship as the game draws it (hull, superstructure, turrets that turn and guns that
-elevate, AA mounts, directors, radars, rigging; the game's own levels of detail)
+elevate, AA mounts, directors, radars, rigging; the game's own levels of detail,
+a light far level of at most about 8,000 triangles)
 with its armour plates by thickness for the viewer; both stay on your machine. See [Catalogue and models](docs/catalog-models.md).
 
 ## Output

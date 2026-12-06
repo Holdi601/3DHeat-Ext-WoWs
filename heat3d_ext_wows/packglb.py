@@ -27,8 +27,10 @@ PARTS = ("hull", "gear", "turret", "gun")
 #: The viewer packs a part's positions in 16 bits: a part holds at most this many vertices (a static part over it
 #: is split in chunks `hull`, `hull.2`, ...; a turning one is simplified just enough).
 VERT_CAP = 65000
-#: The far level: the game's first level after the coarse one with at least this many triangles.
+#: The far level: at least this many triangles ...
 FAR_MIN = 600
+#: ... and, for a ship, at most about this many (the game's coarsest level in the range, else one simplified to it).
+FAR_MAX = 8000
 
 
 def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-4) -> tuple[np.ndarray, np.ndarray]:
@@ -73,22 +75,44 @@ class Built:
     joints: dict[str, dict] = field(default_factory=dict)  # part -> its node extras (joint, pivot, parent, rest)
 
 
-def chain(tris: list[int], far_min: int = FAR_MIN) -> list[int]:
-    """Which of the game's levels (triangles per level, finest first) the pack's full, coarse and far levels are:
-    full = the finest whole, coarse = the next one with fewer triangles, far = the first after that with at least
-    `far_min` triangles (else the next one). Shorter where the game has fewer levels."""
+def chain(tris: list[int], far_min: int = FAR_MIN, far_max: int | None = None) -> tuple[list[int], int | None]:
+    """Which of the game's levels (triangles per level, finest first) the pack's full, coarse and far levels are, and
+    the far level's triangle budget where it has to be simplified (else None): full = the finest whole, coarse = the
+    next one with fewer triangles. Far, without `far_max`: the first after the coarse one with at least `far_min`
+    triangles (else the next one). With `far_max`: the coarsest after the coarse one with `far_min` to `far_max`
+    triangles; where the game has none, its coarsest with at least `far_min` (else the coarse one) brought down to
+    `far_max`. Shorter where the game has fewer levels."""
     if not tris:
-        return []
+        return [], None
     out = [0]
     rest = [i for i in range(1, len(tris)) if tris[i] < tris[0]]
-    if rest:
-        out.append(rest[0])
-        after = [i for i in rest[1:] if tris[i] < tris[rest[0]]]
+    if not rest:
+        return out, None
+    out.append(rest[0])
+    after = [i for i in rest[1:] if tris[i] < tris[rest[0]]]
+    if far_max is None:
         far = [i for i in after if tris[i] >= far_min]
         if far:
             out.append(far[0])
         elif after:
             out.append(after[0])
+        return out, None
+    fits = [i for i in after if far_min <= tris[i] <= far_max]
+    if fits:
+        return out + [min(fits, key=lambda i: (tris[i], -i))], None
+    big = [i for i in after if tris[i] > far_max]
+    src = min(big, key=lambda i: (tris[i], -i)) if big else rest[0]
+    return out + [src], (far_max if tris[src] > far_max else None)
+
+
+def simplify_parts(parts: dict[str, tuple[np.ndarray, np.ndarray]], budget: int) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Every part simplified on its own, each to its share of `budget` triangles (at least 12): the whole lands near
+    the budget, every part and its name (so its joint) kept."""
+    total = sum(len(f) for _, f in parts.values()) or 1
+    out = {}
+    for name, (v, f) in parts.items():
+        share = max(12, int(round(budget * len(f) / total)))
+        out[name] = simplify(v, f, share) if len(f) > share else (np.asarray(v, np.float32), f)
     return out
 
 

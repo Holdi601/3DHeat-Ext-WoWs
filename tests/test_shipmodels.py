@@ -348,14 +348,24 @@ def test_config_takes_the_top_upgrades():
 
 
 def test_chain_follows_the_game_levels():
-    assert packglb.chain([5000, 2000, 900, 300]) == [0, 1, 2]
+    assert packglb.chain([5000, 2000, 900, 300]) == ([0, 1, 2], None)
     # Far: the first level after the coarse one with at least 600 triangles ...
-    assert packglb.chain([5000, 2000, 500, 900, 100]) == [0, 1, 3]
+    assert packglb.chain([5000, 2000, 500, 900, 100]) == ([0, 1, 3], None)
     # ... else the next one.
-    assert packglb.chain([5000, 2000, 500, 400]) == [0, 1, 2]
+    assert packglb.chain([5000, 2000, 500, 400]) == ([0, 1, 2], None)
     # A level with more triangles than the finest is not a coarser one.
-    assert packglb.chain([5000, 6000, 1000]) == [0, 2]
-    assert packglb.chain([100]) == [0] and packglb.chain([]) == []
+    assert packglb.chain([5000, 6000, 1000]) == ([0, 2], None)
+    assert packglb.chain([100]) == ([0], None) and packglb.chain([]) == ([], None)
+
+
+def test_chain_light_far_level():
+    # The coarsest level from 600 to 8,000 triangles ...
+    assert packglb.chain([260000, 84000, 7000, 3000, 200], 600, 8000) == ([0, 1, 3], None)
+    # ... where there is none: the coarsest above 8,000, brought down to 8,000 ...
+    assert packglb.chain([300000, 150000, 59000, 18000, 190], 600, 8000) == ([0, 1, 3], 8000)
+    # ... and without any further level of 600 or more, the coarse one brought down.
+    assert packglb.chain([300000, 150000, 300], 600, 8000) == ([0, 1, 1], 8000)
+    assert packglb.chain([9000, 5000, 100], 600, 8000) == ([0, 1, 1], None)
 
 
 def _strip(n: int) -> tuple[np.ndarray, np.ndarray]:
@@ -389,12 +399,30 @@ def test_built_from_levels_picks_and_names():
             lv.pieces.append(shipvisual.Piece(p, v + [0, 0, len(lv.pieces)], f, p))
         return lv
 
-    levels = [level(0, 9000), level(1, 3000), level(2, 400, ("hull",)), level(3, 1200), level(4, 60)]
+    levels = [level(0, 9000), level(1, 3000), level(2, 400, ("hull",)), level(3, 1200), level(4, 900), level(5, 60)]
     joints = {"turret.1": {"joint": "yaw", "pivot": [0, 0, 0], "rest": 0.0},
               "gun.1": {"joint": "pitch", "pivot": [1, 0, 0], "parent": "turret.1"}, "turret.9": {}}
     b = shippack.built_from_levels(levels, joints)
-    assert [lod.source for lod in b.lods] == [0, 1, 3]
+    assert [lod.source for lod in b.lods] == [0, 1, 4]  # far: the coarsest from 600 to 8,000 triangles
     assert not any(lod.simplified for lod in b.lods)
     assert set(b.joints) == {"turret.1", "gun.1"}
     assert packglb.part_rank("hull.2") < packglb.part_rank("aerial") < packglb.part_rank("turret.1") \
         < packglb.part_rank("gun.1") < packglb.part_rank("turret.2")
+
+
+def test_far_level_simplified_part_by_part():
+    def level(k, n):
+        lv = shipvisual.Level(k, float(k))
+        for j, p in enumerate(("hull", "aerial", "turret.1", "gun.1")):
+            v, f = _strip(n if p == "hull" else n // 8)
+            lv.pieces.append(shipvisual.Piece(p, v + [0, j * 2.0, 0], f, p))
+        return lv
+
+    levels = [level(0, 30000), level(1, 20000), level(2, 12000)]  # no game level of 600 to 8,000 triangles
+    joints = {"turret.1": {"joint": "yaw", "pivot": [0, 0, 0], "rest": 0.0},
+              "gun.1": {"joint": "pitch", "pivot": [1, 0, 0], "parent": "turret.1"}}
+    b = shippack.built_from_levels(levels, joints)
+    far = b.lods[2]
+    assert far.source == 2 and far.simplified and not b.lods[0].simplified
+    assert set(far.parts) == set(b.lods[0].parts) and set(b.joints) == set(joints)
+    assert packglb.FAR_MIN <= far.tris <= packglb.FAR_MAX * 1.1
