@@ -37,8 +37,19 @@ of more than 65,000 vertices is split (`hull`, `hull.2`, ...). Beside it, under
 `dm`, the armour plates the game resolves hits against, grouped by thickness in
 millimetres, so hits can be coloured by the plate they struck. Left out: the
 broken section ends the game shows only once a ship breaks apart. A ship whose
-drawn model cannot be read gets its armour shell as its hull. Ships are large:
-a battleship is about 5-9 MB, the whole pack several GB.
+drawn model cannot be read gets its armour shell as its hull.
+
+Each ship is painted as in the game without camouflage: every part has one
+primitive per material, with the material's base-colour texture (from the
+game's DDS files, at most 1,024 px, JPEG; PNG where it is alpha-tested), texture
+coordinates and a colour per vertex (the texture's colour there, for a draw
+without the texture). Grilles and nets are alpha-tested (`MASK` with the game's
+cutoff), glass is `BLEND`, rigging and rails are drawn from both sides. At most
+about 3 MB of images per ship. Normal, gloss and detail maps are not written.
+`--no-textures` writes the shapes only.
+
+Ships are large: a battleship is about 12 MB, a carrier about 16 MB, the whole
+pack over 10 GB (about 5 GB with `--no-textures`).
 `--only Yamato` builds just the ships whose name contains it.
 
 Both stay on your machine; nothing is uploaded or shared.

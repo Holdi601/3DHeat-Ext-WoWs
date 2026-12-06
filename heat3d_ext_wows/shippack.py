@@ -12,7 +12,8 @@ pitching about theirs, secondaries, AA mounts, directors, radars; rigging and th
 game's own levels of detail (`shipvisual`, read from the asset database and the meshoptimizer-coded geometry), the
 top configuration's hull. Under `dm` the armour model (the plates the game resolves hits against) keeps each plate
 group's thickness in mm (`extras.mm`, from the hull's `armor` table), so hits can be coloured by plate. A ship whose
-drawn model cannot be read gets its armour shell, simplified, as its hull. The pack is for this machine only.
+drawn model cannot be read gets its armour shell, simplified, as its hull. Every part keeps its materials and
+base-colour textures (`textures`; off with `textures_on=False`). The pack is for this machine only.
 """
 
 from __future__ import annotations
@@ -26,11 +27,14 @@ import numpy as np
 import struct
 from collections import OrderedDict
 
-from . import armour, assetsbin, gamefiles, geometry, packglb, shipvisual
+from . import armour, assetsbin, gamefiles, geometry, packglb, shipvisual, textures
 
 GAME = "wows"
 #: The game's models are at this fraction of the real size; checked against each hull's stated length.
 MODEL_SCALE = 15.0
+#: The unit file's format (`asset.extras.version`): 2 = parts may hold several primitives, one per material, with
+#: texture coordinates, colours and base-colour images.
+UNIT_VERSION = 2
 BUDGETS = (14000, 4000, 1000)  # the armour shell's levels, for a ship whose drawn model cannot be read
 ASSETS = "content/assets.bin"
 SPECIES = {"Battleship": "battleship", "Cruiser": "cruiser", "Destroyer": "destroyer", "AirCarrier": "carrier",
@@ -176,11 +180,12 @@ class _Geometries:
         return g
 
 
-def built_from_levels(levels: list[shipvisual.Level], joints: dict) -> packglb.Built:
+def built_from_levels(levels: list[shipvisual.Level], joints: dict, paint: textures.Paint | None = None) -> packglb.Built:
     """The pack's three levels from the game's: full = the finest whole, coarse = the game's next, far = the game's
     coarsest after it with `packglb.FAR_MIN` to `packglb.FAR_MAX` triangles (a light level for ships far away);
     where the game has none, its coarsest with at least `FAR_MIN` brought down to about `FAR_MAX` (`packglb.simplify_parts`). Only
-    where the game has no further level at all is one simplified from the level before."""
+    where the game has no further level at all is one simplified from the level before. With `paint`, every piece
+    keeps its material and texture coordinates (a simplified one its material's colour)."""
     picks, far_budget = packglb.chain([lv.tris for lv in levels], packglb.FAR_MIN, packglb.FAR_MAX)
     lods: list[packglb.Lod] = []
     for k in range(len(BUDGETS)):
@@ -188,25 +193,47 @@ def built_from_levels(levels: list[shipvisual.Level], joints: dict) -> packglb.B
             lv = levels[picks[k]]
             pieces: dict[str, list] = {}
             for p in lv.pieces:
-                pieces.setdefault(p.part, []).append((p.v, p.f))
+                if paint is None:
+                    pieces.setdefault(p.part, []).append((p.v, p.f))
+                else:
+                    pieces.setdefault(p.part, []).append((p.v, p.f, paint.attrs(p.v, p.f, p.uv, p.mfm, k == 0)))
             if k == 2 and far_budget:
                 pieces = packglb.simplify_parts(pieces, far_budget)
-            parts, cut = packglb.fit_parts(pieces)
+            attrs: dict = {}
+            parts, cut = packglb.fit_parts(pieces, attrs=attrs)
             cut = cut or (k == 2 and bool(far_budget))
-            lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), cut, lv.source))
+            lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), cut, lv.source, attrs))
         else:
             prev = lods[-1]
             budget = min(packglb.FAR_MAX, max(packglb.FAR_MIN, prev.tris // 3))
-            parts, _cut = packglb.fit_parts(packglb.simplify_parts({n: [vf] for n, vf in prev.parts.items()}, budget))
-            lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), True, prev.source))
-    return packglb.Built(lods, joints={k: v for k, v in joints.items() if k in lods[0].parts})
+            src = {n: _by_material(vf, prev.attrs[n]) if n in prev.attrs else [vf] for n, vf in prev.parts.items()}
+            attrs = {}
+            parts, _cut = packglb.fit_parts(packglb.simplify_parts(src, budget), attrs=attrs)
+            lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), True, prev.source, attrs))
+    built = packglb.Built(lods, joints={k: v for k, v in joints.items() if k in lods[0].parts})
+    if paint is not None:
+        built.materials, built.images, paint.facts = paint.finish()
+    return built
+
+
+def _by_material(vf: tuple[np.ndarray, np.ndarray], a: dict) -> list[tuple]:
+    """A part with materials as one piece per material (for simplifying it further)."""
+    v, f = vf
+    out = []
+    for m in np.unique(a["mat"]).tolist():
+        sel = f[a["mat"] == m]
+        used = np.unique(sel)
+        out.append((v[used], np.searchsorted(used, sel), {"uv": None, "col": a["col"][used], "mat": m}))
+    return out
 
 
 def ship_model(pk: gamefiles.Packages, ship: dict, assets: assetsbin.Assets | None = None,
-               geometries: Callable[[str], geometry.Geometry | None] | None = None) -> tuple[packglb.Built, dict] | None:
+               geometries: Callable[[str], geometry.Geometry | None] | None = None,
+               tex: textures.Textures | None = None) -> tuple[packglb.Built, dict] | None:
     """A ship's pack model and its facts, or None without one: the game's drawn model (hull sections, turrets, every
     mounted module, `shipvisual`) at the game's own levels of detail where the asset database has it, else the armour
-    shell simplified; under `dm` the armour plates by thickness either way. The top configuration's hull."""
+    shell simplified; under `dm` the armour plates by thickness either way. The top configuration's hull. With
+    `tex`, the drawn model keeps its materials and base-colour textures (`textures`)."""
     hull, comps = shipvisual.config(ship)
     if not hull or not hull.get("model"):
         return None
@@ -227,8 +254,11 @@ def ship_model(pk: gamefiles.Packages, ship: dict, assets: assetsbin.Assets | No
     if assets is not None:
         sm = shipvisual.build(assets, geometries or _Geometries(pk), hull["model"], comps, scale)
     if sm is not None and sm.levels and sm.levels[0].tris:
-        built = built_from_levels(sm.levels, sm.joints)
+        paint = textures.Paint(tex) if tex is not None else None
+        built = built_from_levels(sm.levels, sm.joints, paint)
         facts.update({"drawn": "visual", "mounts": sm.mounts, "gameLods": [lv.tris for lv in sm.levels]})
+        if paint is not None:
+            facts.update(paint.facts)
         if sm.left_out:
             facts["leftOut"] = sm.left_out
     else:
@@ -250,7 +280,7 @@ def ship_model(pk: gamefiles.Packages, ship: dict, assets: assetsbin.Assets | No
 
 
 def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None = None,
-               say: Callable[[str], None] = print) -> dict:
+               say: Callable[[str], None] = print, textures_on: bool = True) -> dict:
     pk = gamefiles.Packages(game)
     gp = gamefiles.game_params(pk)
     texts = gamefiles.messages(pk)
@@ -262,9 +292,10 @@ def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None
     if assets is None:
         say("the asset database could not be read: ships get their armour shell only")
     geometries = _Geometries(pk)
+    tex = textures.Textures(pk, assets) if assets is not None and textures_on else None
     units, missing = {}, []
     for key, s in sorted(ships.items()):
-        got = ship_model(pk, s, assets, geometries)
+        got = ship_model(pk, s, assets, geometries, tex)
         if got is None:
             missing.append(key)
             continue
@@ -273,17 +304,23 @@ def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None
         index = s.get("index", "")
         name = _name(texts, index, key.split("_", 1)[-1].replace("_", " "))
         species = SPECIES.get(s["typeinfo"].get("species"), "ship")
-        asset = {"source": source, "version": 1, "game": GAME, "gameBuild": pk.build.name, "unit": uid, "scale": 1}
+        asset = {"source": source, "version": UNIT_VERSION, "game": GAME, "gameBuild": pk.build.name, "unit": uid,
+                 "scale": 1}
         meta = {"unit": uid, "kind": "ship", "domain": "sea", "anchor": "ground", "pivots": {}}
         packglb.write_unit_glb(out_dir / f"{uid}.glb", built, meta, asset)
         units[uid] = packglb.unit_entry(
             uid, built, kind="ship", domain="sea", name=name, aliases=[index.lower(), key.replace("_", "-").lower(),
                                                                        str(s.get("id", ""))],
-            type_word=species, source_key=f"{facts['geometry']}|{pk.build.name}", nation=s["typeinfo"].get("nation", ""),
+            type_word=species, source_key=f"{facts['geometry']}|{pk.build.name}|v{UNIT_VERSION}", nation=s["typeinfo"].get("nation", ""),
             tier=s.get("level"), dm=len(built.dm), **facts)
     if units:
         packglb.write_index(out_dir, GAME, pk.build.name, source, units)
-    return {"units": units, "missing": missing, "build": pk.build.name}
+    unreadable = dict(sorted(tex.failed.items())) if tex is not None else {}
+    if unreadable:
+        say(f"{len(unreadable)} textures could not be read (their materials keep their colour only):")
+        for path, why in list(unreadable.items())[:20]:
+            say(f"  {path}: {why}")
+    return {"units": units, "missing": missing, "build": pk.build.name, "unreadableTextures": unreadable}
 
 
 def write_catalog(game: Path, out: Path, *, source: str) -> dict:

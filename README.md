@@ -139,7 +139,8 @@ With the game installed, `heat3d-wows-replay catalog` writes every ship, shell,
 torpedo, consumable and upgrade with names and numbers, and `heat3d-wows-replay models` writes each
 ship as the game draws it (hull, superstructure, turrets that turn and guns that
 elevate, AA mounts, directors, radars, rigging; the game's own levels of detail,
-a light far level of at most about 8,000 triangles)
+a light far level of at most about 8,000 triangles; painted with the game's own
+base-colour textures)
 with its armour plates by thickness for the viewer; both stay on your machine. See [Catalogue and models](docs/catalog-models.md).
 
 ## Output

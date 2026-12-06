@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.0
+
+- `models` writes each ship with its materials and base-colour textures: every render set's material file
+  (`.mfm`, read from the asset database's material table) gives its shader, flags and `diffuseMap`; that
+  texture is read from the game's DDS files (the `.dds` and its larger levels `.dd0`, `.dd1`, ...) and embedded
+  as JPEG (quality 85), or PNG where the material is alpha-tested or glass. Each image at most 1,024 px on its
+  longest side, at most about 3 MB of images per ship (the image with the most pixels per square metre is
+  halved first); one image per texture, shared by every level and material that uses it.
+- A part's mesh has one primitive per material, its vertices shared: `TEXCOORD_0` (the game's coordinates,
+  stored moved by half the texture, put back), `COLOR_0` (the texture's colour at that place, blurred, so a
+  draw without the texture keeps the ship's colours) and the material: `baseColorTexture`, `alphaMode`
+  `MASK` with the game's cutoff for alpha-tested grilles and nets, `BLEND` for glass, `doubleSided` for
+  rigging and rails (the wire shaders), alpha-tested parts and where the material says so, `extras.kind`
+  `glass` / `emissive`. Texture seams are kept when vertices are welded.
+- Where a level was simplified (the far level gathered on a grid), each piece keeps its material, drawn in
+  its colour (a colour-only twin of the material without the texture).
+- The look is the ship's own paint before camouflage (the texture the game draws without one); normal,
+  metal/gloss, ambient-occlusion and detail maps are not written. A texture missing from the install or
+  unreadable leaves its material its colour only and is listed at the end of the run.
+- The unit file's `asset.extras.version` is 2 and each ship's `key` changes, so packs written before are seen
+  as out of date. `--no-textures` writes shapes only, as before. Ship files are about 2.3 times larger (a
+  battleship about 12 MB, a carrier about 16 MB): texture coordinates and colours per vertex, and vertices
+  split along texture seams.
+- New dependency: Pillow (DDS decoding, JPEG and PNG).
+
 ## 0.6.1
 
 - The far level (`lod2`) is light: the game's coarsest level with 600 to 8,000 triangles over the whole ship;

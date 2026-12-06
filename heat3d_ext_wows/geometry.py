@@ -12,7 +12,8 @@ collision models, armour models.
   byte size, u16, u16 index size. Pointers count from the record's start (a name's from its own field).
 - A buffer's data: `ENCD`, u32 item count, then meshoptimizer's vertex or index codec (`meshopt`).
 
-Vertices start with the position (three floats). A skinned vertex (`...iiiww...`) holds three bone bytes after the
+Vertices start with the position (three floats), then the packed normal (4 bytes) and the texture coordinate (two
+half floats, v down as in glTF, stored moved by (-0.5, +0.5); `xyznuv...` formats). A skinned vertex (`...iiiww...`) holds three bone bytes after the
 normal and the texture coordinate (each the palette index times 3) and two weights.
 """
 
@@ -24,6 +25,11 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import meshopt
+
+
+#: The texture coordinates are stored moved by half the texture (an atlas spans u -0.5..0.5, v 0.5..1.5, which
+#: half floats hold more finely than 0..1); this puts them back.
+UV_OFFSET = np.array([0.5, -0.5], np.float32)
 
 
 @dataclass
@@ -87,6 +93,16 @@ class Geometry:
 
     def has(self, vertices: int, indices: int) -> bool:
         return vertices in self.vmaps and indices in self.imaps
+
+    def uv(self, vertices: int) -> np.ndarray | None:
+        """A render set's texture coordinates (n, 2) float32, or None where its vertex format has none."""
+        vb, voff, vcnt = self.vmaps[vertices]
+        buf = self.vbufs[vb]
+        if not buf.format.rsplit("/", 1)[-1].startswith("xyznuv") or buf.stride < 20:
+            return None
+        raw = self._vertices(vb)[voff:voff + vcnt]
+        uv = np.ascontiguousarray(raw[:, 16:20]).view("<f2").reshape(-1, 2).astype(np.float32)
+        return np.nan_to_num(uv, nan=0.0, posinf=0.0, neginf=0.0) + UV_OFFSET
 
     def mesh(self, vertices: int, indices: int) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         """A render set's positions (n, 3) float64 in the model frame, triangles (m, 3) and, for a skinned set, each

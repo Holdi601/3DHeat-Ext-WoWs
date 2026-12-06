@@ -16,6 +16,8 @@ turret's skinned mesh split by bone: the yaw bone (`Rotate_Y`) and what hangs on
 state's pieces (`*_crack_*`: the broken section ends and their insides), which the game shows only once a ship
 breaks apart.
 
+Each piece keeps its texture coordinates and its render set's material file (`textures`).
+
 Frame: the figure frame (x forward, y up, z right; metres): the game's (x to starboard, y up, z to the bow) scaled.
 """
 
@@ -48,6 +50,8 @@ class Piece:
     v: np.ndarray  # (n, 3) figure frame, metres
     f: np.ndarray  # (m, 3)
     name: str
+    uv: np.ndarray | None = None  # (n, 2) texture coordinates, where the vertex format has them
+    mfm: str = ""  # the render set's material file
 
 
 @dataclass
@@ -274,6 +278,7 @@ def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model
             pos, idx, bones = geo.mesh(rs.vertices, rs.indices)
             if not len(idx):
                 continue
+            uv = geo.uv(rs.vertices)
             p, tflip = place(vis, rs, pos, idx, bones, at)
             if rs.skinned and bones is not None:
                 names = [n[: -len("_BlendBone")] if n.endswith("_BlendBone") else n for n in rs.nodes]
@@ -292,7 +297,7 @@ def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model
                 remap = np.full(len(v), -1, np.int64)
                 remap[used] = np.arange(len(used))
                 ff = remap[f]
-                level.pieces.append(Piece(part, v[used], ff, name))
+                level.pieces.append(Piece(part, v[used], ff, name, None if uv is None else uv[used], rs.mfm))
 
     first = sections[0][0]
     levels: list[Level] = []

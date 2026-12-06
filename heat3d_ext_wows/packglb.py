@@ -10,6 +10,11 @@ one part would pass the viewer's 65,535 vertices), `aerial` (rigging, flags: dra
 frame (x forward, y up, z right) about the unit's own origin; indices u16 where they fit, else u32. `asset.extras`
 holds {source, version, game, gameBuild, unit, scale}.
 
+With materials (`Built.materials`, `Lod.attrs`), a part's mesh has one primitive per material sharing the part's
+vertices: POSITION, TEXCOORD_0 (float32), COLOR_0 (normalized bytes: the material's colour there) and the material
+(baseColorFactor, baseColorTexture -> an embedded JPEG or PNG image, alphaMode/alphaCutoff, doubleSided, extras.kind);
+a primitive left without texture coordinates gets the material's colour-only twin.
+
 The pack is written for the machine it is made on and stays there.
 """
 
@@ -20,6 +25,7 @@ import json
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -33,17 +39,27 @@ FAR_MIN = 600
 FAR_MAX = 8000
 
 
+def weld_index(v: np.ndarray, f: np.ndarray, tol: float = 1e-4, uv: np.ndarray | None = None
+               ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Which vertices stay (`first`) and the triangles on them when vertices at the same place are made one; with
+    `uv`, only where their texture coordinates agree too (texture seams stay). Degenerate triangles dropped; also
+    which of the triangles stayed (`keep`)."""
+    key = np.round(v / tol).astype(np.int64)
+    if uv is not None:
+        key = np.concatenate([key, np.round(np.asarray(uv, np.float64) * 1e5).astype(np.int64)], axis=1)
+    _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    inverse = inverse.reshape(-1)
+    f2 = inverse[f]
+    keep = (f2[:, 0] != f2[:, 1]) & (f2[:, 1] != f2[:, 2]) & (f2[:, 0] != f2[:, 2])
+    return first, f2[keep], keep
+
+
 def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-4) -> tuple[np.ndarray, np.ndarray]:
     """Vertices at the same place made one (split by texture seams in the source), degenerate triangles dropped."""
     if not len(v):
         return v, f
-    key = np.round(v / tol).astype(np.int64)
-    _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
-    inverse = inverse.reshape(-1)
-    v2 = v[first]
-    f2 = inverse[f]
-    keep = (f2[:, 0] != f2[:, 1]) & (f2[:, 1] != f2[:, 2]) & (f2[:, 0] != f2[:, 2])
-    return v2, f2[keep]
+    first, f2, _keep = weld_index(v, f, tol)
+    return v[first], f2
 
 
 def simplify(v: np.ndarray, f: np.ndarray, budget: int, agg: float = 5, border: bool = False) -> tuple[np.ndarray, np.ndarray]:
@@ -66,6 +82,10 @@ class Lod:
     tris: int = 0
     simplified: bool = False
     source: int = 0
+    #: part -> its materials, aligned with the part's vertices and triangles: `uv` (n, 2) or None, `col` (n, 4)
+    #: bytes (the material's colour there), `mat` (m,) the material per triangle (-1: none), `flat` (m,) bool:
+    #: drawn in its colour only (no texture coordinates left, e.g. after simplifying).
+    attrs: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass
@@ -74,6 +94,10 @@ class Built:
     pivots: dict[str, list[float]] = field(default_factory=dict)
     dm: list = field(default_factory=list)
     joints: dict[str, dict] = field(default_factory=dict)  # part -> its node extras (joint, pivot, parent, rest)
+    #: The materials the parts' `attrs` point at: {name, image (index into `images`) or None, alpha ('OPAQUE',
+    #: 'MASK', 'BLEND'), cutoff, double, kind, factor (linear RGBA)}; `images`: (bytes, mime type) each.
+    materials: list[dict] = field(default_factory=list)
+    images: list[tuple[bytes, str]] = field(default_factory=list)
 
 
 def chain(tris: list[int], far_min: int = FAR_MIN, far_max: int | None = None) -> tuple[list[int], int | None]:
@@ -142,17 +166,31 @@ def cluster(v: np.ndarray, f: np.ndarray, cell: float, group: np.ndarray | None 
     return v2[used], remap[f2]
 
 
-def simplify_parts(parts: dict[str, list[tuple[np.ndarray, np.ndarray]]], budget: int) -> dict[str, list]:
+GREY = np.array([160, 160, 160, 255], np.uint8)  # the colour of a piece without material information
+
+
+def _unpack(p: tuple) -> tuple[np.ndarray, np.ndarray, dict | None]:
+    """A piece as (v, f, attrs): attrs {uv (n, 2) or None, col (n, 4) bytes or None, mat} or None."""
+    return p[0], p[1], (p[2] if len(p) > 2 else None)
+
+
+def _mean_col(a: dict | None, n: int) -> np.ndarray:
+    col = a.get("col") if a else None
+    c = np.round(np.asarray(col, np.float64).mean(0)).astype(np.uint8) if col is not None and len(col) else GREY
+    return np.repeat(c[None, :], n, axis=0)
+
+
+def simplify_parts(parts: dict[str, list[tuple]], budget: int) -> dict[str, list]:
     """Every part (part -> its pieces) brought down together to about `budget` triangles by gathering vertices on
     one grid (`cluster`), the finest grid of a halving search that stays within the budget; each piece on its own
     (pieces never merge), every part and its name (so its joint) kept: a piece that would vanish keeps its largest
-    triangle."""
-    items = [(name, np.asarray(v, np.float64), np.asarray(f, np.int64)) for name, ps in parts.items()
-             for v, f in ps if len(f)]
-    if sum(len(f) for *_, f in items) <= budget or not items:
+    triangle. A piece with materials keeps its material, drawn in its mean colour (no texture coordinates)."""
+    items = [(name, np.asarray(v, np.float64), np.asarray(f, np.int64), a) for name, ps in parts.items()
+             for v, f, a in map(_unpack, ps) if len(f)]
+    if sum(len(f) for _n, _v, f, _a in items) <= budget or not items:
         return {name: list(ps) for name, ps in parts.items()}
     vs, fs, gs, n = [], [], [], 0
-    for i, (_name, v, f) in enumerate(items):
+    for i, (_name, v, f, _a) in enumerate(items):
         vs.append(v)
         fs.append(f + n)
         gs.append(np.full(len(v), i))
@@ -167,22 +205,25 @@ def simplify_parts(parts: dict[str, list[tuple[np.ndarray, np.ndarray]]], budget
         else:
             hi = mid
     out: dict[str, list] = {name: [] for name in parts}
-    for name, v, f in items:
+    for name, v, f, a in items:
         cv, cf = cluster(v, f, hi)
         if not len(cf):
-            a = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
-            j = int(np.argmax((a * a).sum(1)))
+            ar = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+            j = int(np.argmax((ar * ar).sum(1)))
             used = np.unique(f[j])
             cv, cf = v[used], np.searchsorted(used, f[j:j + 1])
-        out[name].append((cv, cf))
+        if a is None:
+            out[name].append((cv, cf))
+        else:
+            out[name].append((cv, cf, {"uv": None, "col": _mean_col(a, len(cv)), "mat": a.get("mat", -1)}))
     return out
 
 
-def split(v: np.ndarray, f: np.ndarray, cap: int = VERT_CAP) -> list[tuple[np.ndarray, np.ndarray]]:
+def split_index(v: np.ndarray, f: np.ndarray, cap: int = VERT_CAP) -> list[tuple[np.ndarray, np.ndarray]]:
     """A mesh as chunks of at most `cap` vertices each: triangles in order along the mesh's longest side, so each
-    chunk is one stretch of it; a chunk takes the vertices it uses."""
+    chunk is one stretch of it; per chunk the vertices it uses (indices into `v`) and its triangles on them."""
     if len(v) <= cap:
-        return [(v, f)]
+        return [(np.arange(len(v)), f)]
     axis = int(np.argmax(v.max(0) - v.min(0)))
     f = f[np.argsort(v[f, axis].mean(1), kind="stable")]
     out = []
@@ -196,9 +237,14 @@ def split(v: np.ndarray, f: np.ndarray, cap: int = VERT_CAP) -> list[tuple[np.nd
         while len(np.unique(f[k:j])) > cap:
             j = k + max(1, (j - k) * 9 // 10)
         used = np.unique(f[k:j])
-        out.append((v[used], np.searchsorted(used, f[k:j]).astype(np.int64)))
+        out.append((used, np.searchsorted(used, f[k:j]).astype(np.int64)))
         k = j
     return out
+
+
+def split(v: np.ndarray, f: np.ndarray, cap: int = VERT_CAP) -> list[tuple[np.ndarray, np.ndarray]]:
+    """A mesh as chunks of at most `cap` vertices each (`split_index`); a chunk takes the vertices it uses."""
+    return [(v[used], cf) for used, cf in split_index(v, f, cap)]
 
 
 def merge(pieces: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
@@ -210,40 +256,99 @@ def merge(pieces: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.n
     return (np.concatenate(vs) if vs else np.zeros((0, 3))), (np.concatenate(fs) if fs else np.zeros((0, 3), np.int64))
 
 
-def fit_parts(pieces: dict[str, list[tuple[np.ndarray, np.ndarray]]], cap: int = VERT_CAP) -> tuple[dict, bool]:
+def merge_attrs(pieces: list[tuple]) -> tuple[np.ndarray, np.ndarray, dict | None]:
+    """Pieces (v, f[, attrs]) as one mesh and its `Lod.attrs` entry (None where no piece has materials)."""
+    v, f = merge([(p[0], p[1]) for p in pieces])
+    if not any(p[2] is not None for p in map(_unpack, pieces)):
+        return v, f, None
+    any_uv = any(a is not None and a.get("uv") is not None for _v, _f, a in map(_unpack, pieces))
+    uvs, cols, mats, flats = [], [], [], []
+    for pv, pf, a in map(_unpack, pieces):
+        uv = a.get("uv") if a else None
+        cols.append(np.asarray(a["col"], np.uint8) if a and a.get("col") is not None else _mean_col(None, len(pv)))
+        if any_uv:
+            uvs.append(np.asarray(uv, np.float32) if uv is not None else np.zeros((len(pv), 2), np.float32))
+        mats.append(np.full(len(pf), a.get("mat", -1) if a else -1, np.int32))
+        flats.append(np.full(len(pf), uv is None, bool))
+    return v, f, {"uv": np.concatenate(uvs) if any_uv else None, "col": np.concatenate(cols),
+                  "mat": np.concatenate(mats), "flat": np.concatenate(flats)}
+
+
+def _sub(a: dict | None, used: np.ndarray) -> dict | None:
+    if a is None:
+        return None
+    return {"uv": None if a.get("uv") is None else a["uv"][used],
+            "col": None if a.get("col") is None else a["col"][used], "mat": a.get("mat", -1)}
+
+
+def fit_parts(pieces: dict[str, list[tuple]], cap: int = VERT_CAP, attrs: dict | None = None) -> tuple[dict, bool]:
     """Part -> one mesh per node, each under `cap` vertices: a static part (hull, aerial) over it in chunks (`hull`,
     `hull.2`, ...: the viewer draws them alike), a turning one simplified just enough. Returns the parts and whether
-    anything was simplified."""
+    anything was simplified. Pieces may carry materials (v, f, {uv, col, mat}); their `Lod.attrs` entries go into
+    `attrs` (texture seams are kept when welding; a simplified piece keeps its material in its mean colour)."""
     out: dict = {}
     cut = False
     for name, ps in pieces.items():
-        welded = [weld(np.asarray(v, np.float64), np.asarray(f, np.int64)) for v, f in ps]
-        v, f = merge(welded)
+        welded = []
+        for pv, pf, a in map(_unpack, ps):
+            pv, pf = np.asarray(pv, np.float64), np.asarray(pf, np.int64)
+            if not len(pf):
+                continue
+            first, wf, _keep = weld_index(pv, pf, uv=a.get("uv") if a else None)
+            welded.append((pv[first], wf, _sub(a, first)))
+        v, f, A = merge_attrs(welded)
         if not len(f):
             continue
         if len(v) <= cap:
             out[name] = (np.asarray(v, np.float32), f)
+            if attrs is not None and A is not None:
+                attrs[name] = A
             continue
         base = name.split(".")[0]
         if base in ("hull", "aerial"):
             groups: list[list] = [[]]
             n = 0
-            for pv, pf in sorted(welded, key=lambda x: -len(x[0])):
-                for cv, cf in split(pv, pf, cap):
-                    if n + len(cv) > cap and groups[-1]:
+            for pv, pf, a in sorted(welded, key=lambda x: -len(x[0])):
+                for used, cf in split_index(pv, pf, cap):
+                    if n + len(used) > cap and groups[-1]:
                         groups.append([])
                         n = 0
-                    groups[-1].append((cv, cf))
-                    n += len(cv)
+                    groups[-1].append((pv[used], cf, _sub(a, used)))
+                    n += len(used)
             for k, g in enumerate(groups):
                 nm = name if k == 0 else f"{base}.{k + 1}" if "." not in name else f"{name}_{k + 1}"
-                gv, gf = merge(g)
+                gv, gf, ga = merge_attrs(g)
                 out[nm] = (np.asarray(gv, np.float32), gf)
+                if attrs is not None and ga is not None:
+                    attrs[nm] = ga
             continue
-        while len(v) > cap:
-            v, f = simplify(v, f, int(len(f) * cap / len(v) * 0.9))
-            cut = True
-        out[name] = (np.asarray(v, np.float32), f)
+        if A is None:
+            while len(v) > cap:
+                v, f = simplify(v, f, int(len(f) * cap / len(v) * 0.9))
+                cut = True
+            out[name] = (np.asarray(v, np.float32), f)
+            continue
+        # A turning part with materials: each material's pieces simplified on their own, in their mean colour.
+        by_mat: dict[int, list] = {}
+        for pv, pf, a in welded:
+            by_mat.setdefault(a.get("mat", -1) if a else -1, []).append((pv, pf, a))
+        target = int(len(f) * cap / len(v) * 0.9)
+        while True:
+            res = []
+            for mat, gps in by_mat.items():
+                gv, gf = merge([(pv, pf) for pv, pf, _a in gps])
+                cols = [a["col"] for _v, _f, a in gps if a and a.get("col") is not None]
+                sv, sf = simplify(gv, gf, max(12, target * len(gf) // len(f)))
+                res.append((sv, sf, {"uv": None, "col": _mean_col({"col": np.concatenate(cols)} if cols else None,
+                                                                  len(sv)), "mat": mat}))
+            v2, f2, A2 = merge_attrs(res)
+            if len(v2) <= cap or target < 64:
+                break
+            target = int(target * 0.8)
+        cut = True
+        out[name] = (np.asarray(v2, np.float32), f2)
+        if attrs is not None and A2 is not None:
+            attrs[name] = A2
     return out, cut
 
 
@@ -291,6 +396,46 @@ class _Bin:
                                "count": len(idx), "type": "SCALAR"})
         return {"primitives": [{"attributes": {"POSITION": pa}, "indices": len(self.accessors) - 1, "mode": 4}]}
 
+    def mesh_attrs(self, v: np.ndarray, f: np.ndarray, a: dict, material: "Callable[[int, bool], int | None]") -> dict:
+        """A part with materials: its vertices once (POSITION, TEXCOORD_0 where it has texture coordinates, COLOR_0),
+        one primitive per material (`material(mat, flat)` -> the glTF material, or None)."""
+        v = np.ascontiguousarray(v, np.float32)
+        pv = self.add(v.tobytes(), 34962)
+        self.accessors.append({"bufferView": pv, "componentType": 5126, "count": len(v), "type": "VEC3",
+                               "min": v.min(0).tolist(), "max": v.max(0).tolist()})
+        attrs = {"POSITION": len(self.accessors) - 1}
+        if a.get("uv") is not None:
+            uv = np.ascontiguousarray(a["uv"], np.float32)
+            self.accessors.append({"bufferView": self.add(uv.tobytes(), 34962), "componentType": 5126,
+                                   "count": len(uv), "type": "VEC2"})
+            uv_at = len(self.accessors) - 1
+        else:
+            uv_at = None
+        col = np.ascontiguousarray(a["col"] if a.get("col") is not None else np.full((len(v), 4), 160, np.uint8),
+                                   np.uint8)
+        self.accessors.append({"bufferView": self.add(col.tobytes(), 34962), "componentType": 5121,
+                               "normalized": True, "count": len(col), "type": "VEC4"})
+        attrs["COLOR_0"] = len(self.accessors) - 1
+        mat = np.asarray(a["mat"], np.int64)
+        flat = np.asarray(a["flat"], bool) | (uv_at is None)
+        prims = []
+        key = mat * 2 + flat
+        for k in np.unique(key).tolist():
+            sel = f[key == k]
+            idx = np.ascontiguousarray(sel.reshape(-1), np.uint16 if len(v) < 65536 else np.uint32)
+            iv = self.add(idx.tobytes(), 34963)
+            self.accessors.append({"bufferView": iv, "componentType": 5123 if idx.dtype == np.uint16 else 5125,
+                                   "count": len(idx), "type": "SCALAR"})
+            m = material(k >> 1, bool(k & 1))
+            pa = dict(attrs)
+            if uv_at is not None and not (k & 1):
+                pa["TEXCOORD_0"] = uv_at
+            prim = {"attributes": pa, "indices": len(self.accessors) - 1, "mode": 4}
+            if m is not None:
+                prim["material"] = m
+            prims.append(prim)
+        return {"primitives": prims}
+
 
 def part_rank(name: str) -> tuple:
     """Nodes in a stable order: hull chunks, aerial, gear, then each turret with its gun, by number."""
@@ -301,15 +446,57 @@ def part_rank(name: str) -> tuple:
             n, name)
 
 
+def _gltf_materials(built: Built, b: _Bin) -> tuple[list[dict], list[dict], list[dict], "Callable[[int, bool], int | None]"]:
+    """The glTF images (embedded), textures and materials of `built.materials`: a textured material where its
+    image was read, and its colour-only twin (no texture) for parts left without texture coordinates."""
+    images = []
+    for data, mime in built.images:
+        images.append({"bufferView": b.add(data, 0), "mimeType": mime})
+        b.views[-1].pop("target", None)
+    textures = [{"sampler": 0, "source": i} for i in range(len(images))]
+    mats: list[dict] = []
+    made: dict[tuple[int, bool], int] = {}
+
+    def material(k: int, flat: bool) -> int | None:
+        if not 0 <= k < len(built.materials):
+            return None
+        m = built.materials[k]
+        flat = flat or m.get("image") is None
+        if (k, flat) in made:
+            return made[(k, flat)]
+        pbr: dict = {"baseColorFactor": [round(float(x), 4) for x in m.get("factor", (1, 1, 1, 1))],
+                     "metallicFactor": 0.0, "roughnessFactor": 0.8}
+        if not flat:
+            pbr["baseColorTexture"] = {"index": m["image"]}
+        g: dict = {"name": m.get("name", f"material{k}") + (" (colour)" if flat and m.get("image") is not None else ""),
+                   "pbrMetallicRoughness": pbr}
+        alpha = m.get("alpha", "OPAQUE")
+        if alpha == "MASK" and not flat:
+            g["alphaMode"] = "MASK"
+            g["alphaCutoff"] = m.get("cutoff", 0.5)
+        elif alpha == "BLEND":
+            g["alphaMode"] = "BLEND"
+        if m.get("double"):
+            g["doubleSided"] = True
+        if m.get("kind"):
+            g["extras"] = {"kind": m["kind"]}
+        mats.append(g)
+        made[(k, flat)] = len(mats) - 1
+        return made[(k, flat)]
+
+    return images, textures, mats, material
+
+
 def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> int:
     b = _Bin()
     meshes: list[dict] = []
     nodes: list[dict] = [{"name": "unit", "children": [], "extras": meta}]
+    images, textures, materials, material = _gltf_materials(built, b) if built.materials else ([], [], [], None)
 
-    def add_node(name: str, parent: int, v=None, f=None, extras=None) -> int:
+    def add_node(name: str, parent: int, v=None, f=None, extras=None, attrs=None) -> int:
         n: dict = {"name": name}
         if v is not None and len(f):
-            meshes.append(b.mesh(v, f))
+            meshes.append(b.mesh_attrs(v, f, attrs, material) if attrs is not None and material else b.mesh(v, f))
             n["mesh"] = len(meshes) - 1
         if extras:
             n["extras"] = extras
@@ -327,7 +514,7 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
                 ex = {"joint": "yaw", "pivot": built.pivots["turret"]}
             elif ex is None and part == "gun" and "gun" in built.pivots:
                 ex = {"joint": "pitch", "pivot": built.pivots["gun"], "parent": "turret" if "turret" in built.pivots else None}
-            add_node(part, li, v, f, ex)
+            add_node(part, li, v, f, ex, lod.attrs.get(part))
     if built.dm:
         di = add_node("dm", 0)
         for name, v, f, extras in built.dm:
@@ -337,6 +524,11 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
         "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes, "meshes": meshes,
         "buffers": [{"byteLength": b.size}], "bufferViews": b.views, "accessors": b.accessors,
     }
+    if materials:
+        gltf["materials"] = materials
+        if images:
+            gltf.update(images=images, textures=textures,
+                        samplers=[{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}])
     js = json.dumps(gltf, separators=(",", ":")).encode()
     js += b" " * ((-len(js)) % 4)
     binb = b"".join(b.chunks)

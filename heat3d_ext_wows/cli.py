@@ -1,7 +1,7 @@
 """
 heat3d-wows-replay <replays or folders> -o <out>
 heat3d-wows-replay catalog [-o catalog.json] [--game <folder>]
-heat3d-wows-replay models [-o <folder>] [--game <folder>] [--only <name> ...]
+heat3d-wows-replay models [-o <folder>] [--game <folder>] [--only <name> ...] [--no-textures]
 
 Each World of Warships replay into `<out>/<map>/<match>.parquet`,
 `<match>.match.json` and the sidecar `<match>.messages.parquet` (everything
@@ -51,12 +51,14 @@ def _install_verb(argv: list[str]) -> int:
     verb = argv[0]
     ap = argparse.ArgumentParser(prog=f"heat3d-wows-replay {verb}", description=(
         "every ship, shell, torpedo, consumable and upgrade with names and numbers (catalog.json)" if verb == "catalog" else
-        "each ship as the game draws it (hull, turrets, every mount, the game's levels of detail) with its armour plates, "
-        "as a local model pack for the viewer (model-pack.json + one .glb each)"))
+        "each ship as the game draws it (hull, turrets, every mount, the game's levels of detail, its base-colour "
+        "textures) with its armour plates, as a local model pack for the viewer (model-pack.json + one .glb each)"))
     ap.add_argument("-o", "--out", help="where to write (default under $HEAT3D_LEVELS, else the current folder)")
     ap.add_argument("--game", help="the World of Warships folder (default: found in the Steam libraries and X:/Games)")
     if verb == "models":
         ap.add_argument("--only", nargs="+", help="just the ships whose parameter name contains these")
+        ap.add_argument("--no-textures", action="store_true", help="shapes only: no materials, colours or images "
+                        "(a smaller pack)")
     args = ap.parse_args(argv[1:])
     try:
         game = gamefiles.find_install(args.game)
@@ -73,7 +75,8 @@ def _install_verb(argv: list[str]) -> int:
         return 0
     out = Path(args.out) if args.out else _levels("model-packs", "wows")
     out.mkdir(parents=True, exist_ok=True)
-    r = shippack.write_pack(game, out, source=source, only=args.only, say=lambda t: print(t, file=sys.stderr))
+    r = shippack.write_pack(game, out, source=source, only=args.only, say=lambda t: print(t, file=sys.stderr),
+                            textures_on=not args.no_textures)
     size = sum(f.stat().st_size for f in out.glob("*.glb"))
     print(f"{out}: {len(r['units'])} ships, {size / 1e6:.0f} MB; {len(r['missing'])} without a model in this install")
     return 0 if r["units"] else 1

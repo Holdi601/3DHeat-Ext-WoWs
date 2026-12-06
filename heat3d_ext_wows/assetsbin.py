@@ -42,6 +42,7 @@ class RenderSet:
     indices: int  # index mapping id in the geometry
     skinned: bool
     nodes: list[str]  # the node it hangs on (one), or the bone palette of a skinned set
+    mfm: str = ""  # the material file's path (`.mfm`), "" where the database has none
 
 
 @dataclass
@@ -198,9 +199,9 @@ class Assets:
         sets: dict[str, RenderSet] = {}
         for i in range(nrs):
             o = r + prs + 40 * i
-            nm, mat, vm, im, _mfm, sk, nnode, _a, _b, pnodes = struct.unpack_from("<IIIIQBBHIq", b, o)
+            nm, mat, vm, im, mfm, sk, nnode, _a, _b, pnodes = struct.unpack_from("<IIIIQBBHIq", b, o)
             nodes = [self.name(x) for x in struct.unpack_from(f"<{nnode}I", b, o + pnodes)] if nnode else []
-            rs = RenderSet(self.name(nm), self.name(mat), vm, im, bool(sk), nodes)
+            rs = RenderSet(self.name(nm), self.name(mat), vm, im, bool(sk), nodes, self.path_of.get(mfm, ""))
             sets[rs.name] = rs
         lods = []
         for i in range(nl):
