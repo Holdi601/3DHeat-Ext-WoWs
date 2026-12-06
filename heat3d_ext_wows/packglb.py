@@ -46,13 +46,14 @@ def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-4) -> tuple[np.ndarray, n
     return v2, f2[keep]
 
 
-def simplify(v: np.ndarray, f: np.ndarray, budget: int) -> tuple[np.ndarray, np.ndarray]:
-    """A mesh at no more than `budget` triangles (quadric decimation), unused vertices dropped."""
+def simplify(v: np.ndarray, f: np.ndarray, budget: int, agg: float = 5, border: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """A mesh at no more than `budget` triangles (quadric decimation; `agg` lower = closer to the shape, `border`:
+    open edges kept), unused vertices dropped."""
     if len(f) > budget and budget > 0:
         import fast_simplification
 
         v, f = fast_simplification.simplify(v.astype(np.float64), f.astype(np.int64),
-                                            target_reduction=1 - budget / len(f), agg=5)
+                                            target_reduction=1 - budget / len(f), agg=agg, preserve_border=border)
     used = np.unique(f)
     remap = np.full(len(v), -1, np.int64)
     remap[used] = np.arange(len(used))
@@ -105,14 +106,75 @@ def chain(tris: list[int], far_min: int = FAR_MIN, far_max: int | None = None) -
     return out + [src], (far_max if tris[src] > far_max else None)
 
 
-def simplify_parts(parts: dict[str, tuple[np.ndarray, np.ndarray]], budget: int) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Every part simplified on its own, each to its share of `budget` triangles (at least 12): the whole lands near
-    the budget, every part and its name (so its joint) kept."""
-    total = sum(len(f) for _, f in parts.values()) or 1
-    out = {}
-    for name, (v, f) in parts.items():
-        share = max(12, int(round(budget * len(f) / total)))
-        out[name] = simplify(v, f, share) if len(f) > share else (np.asarray(v, np.float32), f)
+def cluster(v: np.ndarray, f: np.ndarray, cell: float, group: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """A mesh with its vertices gathered on a grid of `cell` metres (each cell's vertices -> their mean; with
+    `group` per vertex, only vertices of the same group meet), dropping triangles that fold to a line or turn
+    over and repeated ones. Unlike edge-collapse decimation it neither tears open meshes nor merges pieces."""
+    v = np.asarray(v, np.float64)
+    f = np.asarray(f, np.int64)
+    if not len(f):
+        return v[:0], f
+    key = np.floor(v / cell).astype(np.int64)
+    if group is not None:
+        key = np.concatenate([np.asarray(group, np.int64)[:, None], key], axis=1)
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    n = int(inv.max()) + 1
+    sums = np.zeros((n, 3))
+    np.add.at(sums, inv, v)
+    cnt = np.bincount(inv, minlength=n)[:, None]
+    v2 = sums / cnt
+    f2 = inv[f]
+    keep = (f2[:, 0] != f2[:, 1]) & (f2[:, 1] != f2[:, 2]) & (f2[:, 0] != f2[:, 2])
+    n_old = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    n_new = np.cross(v2[f2[:, 1]] - v2[f2[:, 0]], v2[f2[:, 2]] - v2[f2[:, 0]])
+    keep &= (n_old * n_new).sum(1) > 0
+    f2 = f2[keep]
+    if len(f2):
+        # One of each repeated triangle (any rotation of the same corners).
+        r = np.argmin(f2, axis=1)
+        rot = np.stack([f2[np.arange(len(f2)), (r + k) % 3] for k in range(3)], axis=1)
+        _, first = np.unique(rot, axis=0, return_index=True)
+        f2 = f2[np.sort(first)]
+    used = np.unique(f2)
+    remap = np.full(n, -1, np.int64)
+    remap[used] = np.arange(len(used))
+    return v2[used], remap[f2]
+
+
+def simplify_parts(parts: dict[str, list[tuple[np.ndarray, np.ndarray]]], budget: int) -> dict[str, list]:
+    """Every part (part -> its pieces) brought down together to about `budget` triangles by gathering vertices on
+    one grid (`cluster`), the finest grid of a halving search that stays within the budget; each piece on its own
+    (pieces never merge), every part and its name (so its joint) kept: a piece that would vanish keeps its largest
+    triangle."""
+    items = [(name, np.asarray(v, np.float64), np.asarray(f, np.int64)) for name, ps in parts.items()
+             for v, f in ps if len(f)]
+    if sum(len(f) for *_, f in items) <= budget or not items:
+        return {name: list(ps) for name, ps in parts.items()}
+    vs, fs, gs, n = [], [], [], 0
+    for i, (_name, v, f) in enumerate(items):
+        vs.append(v)
+        fs.append(f + n)
+        gs.append(np.full(len(v), i))
+        n += len(v)
+    V, F, G = np.concatenate(vs), np.concatenate(fs), np.concatenate(gs)
+    size = float(np.linalg.norm(V.max(0) - V.min(0))) or 1.0
+    lo, hi = size * 1e-5, size / 8
+    for _ in range(16):
+        mid = (lo * hi) ** 0.5
+        if len(cluster(V, F, mid, G)[1]) > budget:
+            lo = mid
+        else:
+            hi = mid
+    out: dict[str, list] = {name: [] for name in parts}
+    for name, v, f in items:
+        cv, cf = cluster(v, f, hi)
+        if not len(cf):
+            a = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+            j = int(np.argmax((a * a).sum(1)))
+            used = np.unique(f[j])
+            cv, cf = v[used], np.searchsorted(used, f[j:j + 1])
+        out[name].append((cv, cf))
     return out
 
 

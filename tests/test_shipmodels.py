@@ -426,3 +426,16 @@ def test_far_level_simplified_part_by_part():
     assert far.source == 2 and far.simplified and not b.lods[0].simplified
     assert set(far.parts) == set(b.lods[0].parts) and set(b.joints) == set(joints)
     assert packglb.FAR_MIN <= far.tris <= packglb.FAR_MAX * 1.1
+
+
+def test_cluster_keeps_pieces_and_sides():
+    v, f = _strip(200)
+    v = v * [1, 10, 1]
+    w, g = v + [0, 0, 0.001], f.copy()  # a second piece almost on the first: never merged with it
+    V = np.concatenate([v, w])
+    F = np.concatenate([f, g[:, ::-1] + len(v)])
+    G = np.repeat([0, 1], len(v))
+    cv, cf = packglb.cluster(V, F, 3.0, G)
+    assert 0 < len(cf) < len(F)
+    n = np.cross(cv[cf[:, 1]] - cv[cf[:, 0]], cv[cf[:, 2]] - cv[cf[:, 0]])[:, 2]
+    assert (n > 0).any() and (n < 0).any()  # both pieces left, each still facing its own way

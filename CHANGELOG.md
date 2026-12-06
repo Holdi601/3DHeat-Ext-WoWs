@@ -3,8 +3,9 @@
 ## 0.6.1
 
 - The far level (`lod2`) is light: the game's coarsest level with 600 to 8,000 triangles over the whole ship;
-  where the game has none, its coarsest level above that simplified part by part to about 8,000 triangles
-  (every part and joint kept). `lod0` (the game's finest whole) and `lod1` (the game's next) are unchanged.
+  where the game has none, its coarsest level above that brought down to about 8,000 triangles by gathering
+  vertices on a grid, each piece on its own (`packglb.cluster`: no torn decks or hull, unlike edge-collapse
+  decimation, which opened holes in a carrier's deck; every part and joint kept). `lod0` (the game's finest whole) and `lod1` (the game's next) are unchanged.
   A battleship's far level drops from about 36,000 to 8,000 triangles, a carrier's from 59,000.
 
 ## 0.6.0
