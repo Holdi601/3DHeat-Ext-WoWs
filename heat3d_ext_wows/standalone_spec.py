@@ -86,7 +86,7 @@ def _contents(game: Path) -> list[MapSource]:
     if not files:
         return []
     return [_content_source("catalog", "Ships, shells, consumables and upgrades", files, "catalog", "catalog.json"),
-            _content_source("models", "Ship armour models (local model pack)", files, "models", "model-packs/wows")]
+            _content_source("models", "Ship models (local model pack)", files, "models", "model-packs/wows")]
 
 
 def _extract_content(game: Path, m: MapSource, out: Path, log) -> list[Path]:
@@ -161,7 +161,7 @@ SPEC = Spec(
              [Input("out", "Model pack folder", "folder",
                     default=lambda levels: str(levels / "model-packs" / "wows"))],
              lambda v, levels: _with_game(["heat3d-wows-replay", "models", "-o", v["out"]]),
-             help="each ship's armour model as a local model pack; it stays on your machine"),
+             help="each ship as the game draws it, with its armour plates, as a local model pack; it stays on your machine"),
     ],
     min_free_gb=2.0,
     replays=Replays("wows", (".wowsreplay",), lambda r, out: ["heat3d-wows-replay", str(r), "-o", str(out)], info=_replay_info),

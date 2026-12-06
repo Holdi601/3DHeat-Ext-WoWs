@@ -51,7 +51,8 @@ def _install_verb(argv: list[str]) -> int:
     verb = argv[0]
     ap = argparse.ArgumentParser(prog=f"heat3d-wows-replay {verb}", description=(
         "every ship, shell, torpedo, consumable and upgrade with names and numbers (catalog.json)" if verb == "catalog" else
-        "each ship's armour model as a local model pack for the viewer (model-pack.json + one .glb each)"))
+        "each ship as the game draws it (hull, turrets, every mount, the game's levels of detail) with its armour plates, "
+        "as a local model pack for the viewer (model-pack.json + one .glb each)"))
     ap.add_argument("-o", "--out", help="where to write (default under $HEAT3D_LEVELS, else the current folder)")
     ap.add_argument("--game", help="the World of Warships folder (default: found in the Steam libraries and X:/Games)")
     if verb == "models":
@@ -74,7 +75,7 @@ def _install_verb(argv: list[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     r = shippack.write_pack(game, out, source=source, only=args.only, say=lambda t: print(t, file=sys.stderr))
     size = sum(f.stat().st_size for f in out.glob("*.glb"))
-    print(f"{out}: {len(r['units'])} ships, {size / 1e6:.0f} MB; {len(r['missing'])} without an armour model in this install")
+    print(f"{out}: {len(r['units'])} ships, {size / 1e6:.0f} MB; {len(r['missing'])} without a model in this install")
     return 0 if r["units"] else 1
 
 

@@ -6,11 +6,13 @@ World of Warships' catalogue and local model pack, from your own install.
 reload, duration and charges) and every upgrade (`equipment`: its slot, tiers and ship classes), with the game's
 English names, in the viewer's catalogue format (`3dheat-catalog`, version 1).
 
-`models`: each ship's armour model (the hull, deck, belts, bulkheads, barbettes and superstructure plates the game
-uses to resolve hits), scaled to metres, as one `.glb` per ship plus `model-pack.json`. The drawn hull (`hull`) is
-the armour shell simplified to three levels of detail; under `dm` each plate group keeps its thickness in mm
-(`extras.mm`, from the stock hull's `armor` table), so hits can be coloured by plate. Turrets are not placed yet
-(their positions are in the ship's visual, which is not read). The pack is for this machine only.
+`models`: each ship as the game draws it, scaled to metres, as one `.glb` per ship plus `model-pack.json`: the hull
+sections with every mounted module (turrets as `turret.N` turning about their yaw bone with their guns as `gun.N`
+pitching about theirs, secondaries, AA mounts, directors, radars; rigging and the flag pole as `aerial`) at the
+game's own levels of detail (`shipvisual`, read from the asset database and the meshoptimizer-coded geometry), the
+top configuration's hull. Under `dm` the armour model (the plates the game resolves hits against) keeps each plate
+group's thickness in mm (`extras.mm`, from the hull's `armor` table), so hits can be coloured by plate. A ship whose
+drawn model cannot be read gets its armour shell, simplified, as its hull. The pack is for this machine only.
 """
 
 from __future__ import annotations
@@ -21,12 +23,16 @@ from typing import Callable
 
 import numpy as np
 
-from . import armour, gamefiles, packglb
+import struct
+from collections import OrderedDict
+
+from . import armour, assetsbin, gamefiles, geometry, packglb, shipvisual
 
 GAME = "wows"
 #: The game's models are at this fraction of the real size; checked against each hull's stated length.
 MODEL_SCALE = 15.0
-BUDGETS = (14000, 4000, 1000)
+BUDGETS = (14000, 4000, 1000)  # the armour shell's levels, for a ship whose drawn model cannot be read
+ASSETS = "content/assets.bin"
 SPECIES = {"Battleship": "battleship", "Cruiser": "cruiser", "Destroyer": "destroyer", "AirCarrier": "carrier",
            "Submarine": "submarine", "Auxiliary": "auxiliary"}
 PROJECTILE_NUMBERS = {"bulletDiametr": "calibre", "alphaDamage": "damage", "bulletSpeed": "speed",
@@ -141,12 +147,66 @@ def install_catalog(game: Path, *, source: str = "") -> dict:
     return build_catalog(gamefiles.game_params(pk), gamefiles.messages(pk), game_build=pk.build.name, source=source)
 
 
-def ship_model(pk: gamefiles.Packages, ship: dict) -> tuple[packglb.Built, dict] | None:
-    """A ship's armour as a pack model (hull + `dm` plates by thickness) and its facts, or None without one."""
-    hulls = _hulls(ship)
-    if not hulls:
+def load_assets(pk: gamefiles.Packages) -> assetsbin.Assets | None:
+    """The install's asset database (where each `.model` and `.visual` is), or None where it cannot be read."""
+    try:
+        return assetsbin.Assets(pk.read(ASSETS))
+    except (KeyError, ValueError, OSError, struct.error):
         return None
-    hull = hulls[0]
+
+
+class _Geometries:
+    """The `.geometry` files read so far (the modules many ships share stay, the oldest go first)."""
+
+    def __init__(self, pk: gamefiles.Packages, keep: int = 160):
+        self.pk, self.keep = pk, keep
+        self.cache: OrderedDict[str, geometry.Geometry | None] = OrderedDict()
+
+    def __call__(self, path: str) -> geometry.Geometry | None:
+        if path in self.cache:
+            self.cache.move_to_end(path)
+            return self.cache[path]
+        try:
+            g = geometry.Geometry(self.pk.read(path)) if path in self.pk.files else None
+        except (ValueError, struct.error):
+            g = None
+        self.cache[path] = g
+        while len(self.cache) > self.keep:
+            self.cache.popitem(last=False)
+        return g
+
+
+def built_from_levels(levels: list[shipvisual.Level], joints: dict) -> packglb.Built:
+    """The pack's three levels from the game's: full = the finest whole, coarse = the game's next, far = the game's
+    first after it with at least `packglb.FAR_MIN` triangles; simplified from the level before only where the game
+    has no further level."""
+    picks = packglb.chain([lv.tris for lv in levels])
+    lods: list[packglb.Lod] = []
+    for k in range(len(BUDGETS)):
+        if k < len(picks):
+            lv = levels[picks[k]]
+            pieces: dict[str, list] = {}
+            for p in lv.pieces:
+                pieces.setdefault(p.part, []).append((p.v, p.f))
+            parts, cut = packglb.fit_parts(pieces)
+            lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), cut, lv.source))
+        else:
+            prev = lods[-1]
+            parts = {}
+            for name, (v, f) in prev.parts.items():
+                parts[name] = packglb.simplify(v, f, max(12, len(f) // 3))
+            lods.append(packglb.Lod(parts, sum(len(f) for _, f in parts.values()), True, prev.source))
+    return packglb.Built(lods, joints={k: v for k, v in joints.items() if k in lods[0].parts})
+
+
+def ship_model(pk: gamefiles.Packages, ship: dict, assets: assetsbin.Assets | None = None,
+               geometries: Callable[[str], geometry.Geometry | None] | None = None) -> tuple[packglb.Built, dict] | None:
+    """A ship's pack model and its facts, or None without one: the game's drawn model (hull sections, turrets, every
+    mounted module, `shipvisual`) at the game's own levels of detail where the asset database has it, else the armour
+    shell simplified; under `dm` the armour plates by thickness either way. The top configuration's hull."""
+    hull, comps = shipvisual.config(ship)
+    if not hull or not hull.get("model"):
+        return None
     geo = hull["model"].rsplit(".", 1)[0] + ".geometry"
     if geo not in pk.files:
         return None
@@ -159,10 +219,21 @@ def ship_model(pk: gamefiles.Packages, ship: dict) -> tuple[packglb.Built, dict]
     scale = MODEL_SCALE
     if stated and extent and abs(stated / extent - MODEL_SCALE) / MODEL_SCALE < 0.15:
         scale = stated / extent
-    tri = armour.to_figure(allt, scale)
-    v = tri.reshape(-1, 3)
-    f = np.arange(len(v)).reshape(-1, 3)
-    built = packglb.build_lods({"hull": (v, f)}, BUDGETS)
+    facts: dict = {"scale": round(scale, 4), "plates": len(pieces), "geometry": geo}
+    sm = None
+    if assets is not None:
+        sm = shipvisual.build(assets, geometries or _Geometries(pk), hull["model"], comps, scale)
+    if sm is not None and sm.levels and sm.levels[0].tris:
+        built = built_from_levels(sm.levels, sm.joints)
+        facts.update({"drawn": "visual", "mounts": sm.mounts, "gameLods": [lv.tris for lv in sm.levels]})
+        if sm.left_out:
+            facts["leftOut"] = sm.left_out
+    else:
+        tri = armour.to_figure(allt, scale)
+        v = tri.reshape(-1, 3)
+        f = np.arange(len(v)).reshape(-1, 3)
+        built = packglb.build_lods({"hull": (v, f)}, BUDGETS)
+        facts["drawn"] = "armour"
     table = hull.get("armor") or {}
     by_mm: dict[float, list[np.ndarray]] = {}
     for key, t in pieces:
@@ -172,7 +243,7 @@ def ship_model(pk: gamefiles.Packages, ship: dict) -> tuple[packglb.Built, dict]
         dv, df = packglb.weld(t.reshape(-1, 3), np.arange(t.shape[0] * 3).reshape(-1, 3))
         built.dm.append((f"armour_{mm:g}mm", dv.astype(np.float32), df,
                          {"part": "armour", "group": "armour", "class": "plate", "mm": mm}))
-    return built, {"scale": round(scale, 4), "plates": len(pieces), "geometry": geo}
+    return built, facts
 
 
 def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None = None,
@@ -184,9 +255,13 @@ def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None
     if only:
         ships = {k: v for k, v in ships.items() if any(o.lower() in k.lower() for o in only)}
     say(f"{len(ships)} ships in build {pk.build.name}")
+    assets = load_assets(pk)
+    if assets is None:
+        say("the asset database could not be read: ships get their armour shell only")
+    geometries = _Geometries(pk)
     units, missing = {}, []
     for key, s in sorted(ships.items()):
-        got = ship_model(pk, s)
+        got = ship_model(pk, s, assets, geometries)
         if got is None:
             missing.append(key)
             continue

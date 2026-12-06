@@ -2,9 +2,11 @@
 Writes a local model pack in the layout the 3DHeat viewer reads (`model-pack.json` beside one `.glb` per unit).
 
 A unit's `.glb` has a root node `unit` (extras: unit, kind, domain, anchor, box, pivots) with children `lod0`,
-`lod1`, `lod2` (full, coarse, far), each holding one mesh node per part: `hull`, `gear` (running gear, drawn in the
-track colour), `turret` (extras {joint: 'yaw', pivot}) and `gun` (extras {joint: 'pitch', pivot, parent}). An
-optional child `dm` holds hit-relevant parts (`dm:<name>`, not drawn). Positions are float32 metres in the figure
+`lod1`, `lod2` (full, coarse, far), each holding one mesh node per part: `hull` (and `hull.2`, `hull.3` ... where
+one part would pass the viewer's 65,535 vertices), `aerial` (rigging, flags: drawn, not counted in the size),
+`gear` (running gear, drawn in the track colour), `turret` / `turret.N` (extras {joint: 'yaw', pivot, rest}) and
+`gun` / `gun.N` (extras {joint: 'pitch', pivot, parent}). An optional child `dm` holds hit-relevant parts
+(`dm:<name>`, not drawn). Positions are float32 metres in the figure
 frame (x forward, y up, z right) about the unit's own origin; indices u16 where they fit, else u32. `asset.extras`
 holds {source, version, game, gameBuild, unit, scale}.
 
@@ -22,6 +24,11 @@ from pathlib import Path
 import numpy as np
 
 PARTS = ("hull", "gear", "turret", "gun")
+#: The viewer packs a part's positions in 16 bits: a part holds at most this many vertices (a static part over it
+#: is split in chunks `hull`, `hull.2`, ...; a turning one is simplified just enough).
+VERT_CAP = 65000
+#: The far level: the game's first level after the coarse one with at least this many triangles.
+FAR_MIN = 600
 
 
 def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-4) -> tuple[np.ndarray, np.ndarray]:
@@ -63,6 +70,95 @@ class Built:
     lods: list[Lod]
     pivots: dict[str, list[float]] = field(default_factory=dict)
     dm: list = field(default_factory=list)
+    joints: dict[str, dict] = field(default_factory=dict)  # part -> its node extras (joint, pivot, parent, rest)
+
+
+def chain(tris: list[int], far_min: int = FAR_MIN) -> list[int]:
+    """Which of the game's levels (triangles per level, finest first) the pack's full, coarse and far levels are:
+    full = the finest whole, coarse = the next one with fewer triangles, far = the first after that with at least
+    `far_min` triangles (else the next one). Shorter where the game has fewer levels."""
+    if not tris:
+        return []
+    out = [0]
+    rest = [i for i in range(1, len(tris)) if tris[i] < tris[0]]
+    if rest:
+        out.append(rest[0])
+        after = [i for i in rest[1:] if tris[i] < tris[rest[0]]]
+        far = [i for i in after if tris[i] >= far_min]
+        if far:
+            out.append(far[0])
+        elif after:
+            out.append(after[0])
+    return out
+
+
+def split(v: np.ndarray, f: np.ndarray, cap: int = VERT_CAP) -> list[tuple[np.ndarray, np.ndarray]]:
+    """A mesh as chunks of at most `cap` vertices each: triangles in order along the mesh's longest side, so each
+    chunk is one stretch of it; a chunk takes the vertices it uses."""
+    if len(v) <= cap:
+        return [(v, f)]
+    axis = int(np.argmax(v.max(0) - v.min(0)))
+    f = f[np.argsort(v[f, axis].mean(1), kind="stable")]
+    out = []
+    k = 0
+    while k < len(f):
+        # The longest run of triangles from k whose vertices fit: grown in steps, then trimmed.
+        j = min(len(f), k + cap // 3)
+        step = max(1, cap // 6)
+        while j < len(f) and len(np.unique(f[k:min(len(f), j + step)])) <= cap:
+            j = min(len(f), j + step)
+        while len(np.unique(f[k:j])) > cap:
+            j = k + max(1, (j - k) * 9 // 10)
+        used = np.unique(f[k:j])
+        out.append((v[used], np.searchsorted(used, f[k:j]).astype(np.int64)))
+        k = j
+    return out
+
+
+def merge(pieces: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+    vs, fs, n = [], [], 0
+    for v, f in pieces:
+        vs.append(v)
+        fs.append(np.asarray(f, np.int64) + n)
+        n += len(v)
+    return (np.concatenate(vs) if vs else np.zeros((0, 3))), (np.concatenate(fs) if fs else np.zeros((0, 3), np.int64))
+
+
+def fit_parts(pieces: dict[str, list[tuple[np.ndarray, np.ndarray]]], cap: int = VERT_CAP) -> tuple[dict, bool]:
+    """Part -> one mesh per node, each under `cap` vertices: a static part (hull, aerial) over it in chunks (`hull`,
+    `hull.2`, ...: the viewer draws them alike), a turning one simplified just enough. Returns the parts and whether
+    anything was simplified."""
+    out: dict = {}
+    cut = False
+    for name, ps in pieces.items():
+        welded = [weld(np.asarray(v, np.float64), np.asarray(f, np.int64)) for v, f in ps]
+        v, f = merge(welded)
+        if not len(f):
+            continue
+        if len(v) <= cap:
+            out[name] = (np.asarray(v, np.float32), f)
+            continue
+        base = name.split(".")[0]
+        if base in ("hull", "aerial"):
+            groups: list[list] = [[]]
+            n = 0
+            for pv, pf in sorted(welded, key=lambda x: -len(x[0])):
+                for cv, cf in split(pv, pf, cap):
+                    if n + len(cv) > cap and groups[-1]:
+                        groups.append([])
+                        n = 0
+                    groups[-1].append((cv, cf))
+                    n += len(cv)
+            for k, g in enumerate(groups):
+                nm = name if k == 0 else f"{base}.{k + 1}" if "." not in name else f"{name}_{k + 1}"
+                gv, gf = merge(g)
+                out[nm] = (np.asarray(gv, np.float32), gf)
+            continue
+        while len(v) > cap:
+            v, f = simplify(v, f, int(len(f) * cap / len(v) * 0.9))
+            cut = True
+        out[name] = (np.asarray(v, np.float32), f)
+    return out, cut
 
 
 def build_lods(parts: dict[str, tuple[np.ndarray, np.ndarray]], budgets: tuple[int, int, int]) -> Built:
@@ -110,6 +206,15 @@ class _Bin:
         return {"primitives": [{"attributes": {"POSITION": pa}, "indices": len(self.accessors) - 1, "mode": 4}]}
 
 
+def part_rank(name: str) -> tuple:
+    """Nodes in a stable order: hull chunks, aerial, gear, then each turret with its gun, by number."""
+    order = {"hull": 0, "aerial": 1, "gear": 2, "turret": 3, "gun": 4}
+    base, _, k = name.partition(".")
+    n = int(k) if k.isdigit() else (1 if not k else 999)
+    return (0 if base in ("hull", "aerial", "gear") else 1, n if base in ("turret", "gun") else 0, order.get(base, 9),
+            n, name)
+
+
 def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> int:
     b = _Bin()
     meshes: list[dict] = []
@@ -129,14 +234,12 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
 
     for k, lod in enumerate(built.lods):
         li = add_node(f"lod{k}", 0, extras={"sourceLod": lod.source, "simplified": lod.simplified, "triangles": lod.tris})
-        for part in PARTS:
-            if part not in lod.parts:
-                continue
+        for part in sorted(lod.parts, key=part_rank):
             v, f = lod.parts[part]
-            ex = None
-            if part == "turret" and "turret" in built.pivots:
+            ex = built.joints.get(part)
+            if ex is None and part == "turret" and "turret" in built.pivots:
                 ex = {"joint": "yaw", "pivot": built.pivots["turret"]}
-            elif part == "gun" and "gun" in built.pivots:
+            elif ex is None and part == "gun" and "gun" in built.pivots:
                 ex = {"joint": "pitch", "pivot": built.pivots["gun"], "parent": "turret" if "turret" in built.pivots else None}
             add_node(part, li, v, f, ex)
     if built.dm:
@@ -172,7 +275,7 @@ def unit_entry(uid: str, built: Built, *, kind: str, domain: str, anchor: str = 
         "file": f"{uid}.glb", "name": name, "aliases": aliases or [], "kind": kind, "domain": domain, "type": type_word,
         "anchor": anchor, "box": [*map(float, lo), *map(float, hi)],
         "length": round(float(hi[0] - lo[0]), 3), "width": round(float(hi[2] - lo[2]), 3),
-        "height": round(float(hi[1] - lo[1]), 3), "parts": [p for p in PARTS if p in built.lods[0].parts],
+        "height": round(float(hi[1] - lo[1]), 3), "parts": sorted(built.lods[0].parts, key=part_rank),
         "pivots": built.pivots, "tris": [lod.tris for lod in built.lods],
         "key": hashlib.sha1(source_key.encode()).hexdigest()[:16], **more,
     }

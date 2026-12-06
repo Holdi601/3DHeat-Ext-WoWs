@@ -7,7 +7,7 @@ nav_order: 6
 
 ```
 heat3d-wows-replay catalog    # every ship, shell, torpedo, consumable, upgrade: $HEAT3D_LEVELS/wows/catalog.json
-heat3d-wows-replay models     # each ship's armour model: $HEAT3D_LEVELS/model-packs/wows/
+heat3d-wows-replay models     # each ship's model: $HEAT3D_LEVELS/model-packs/wows/
 ```
 
 Without `HEAT3D_LEVELS` both write into the current folder; `-o` names another
@@ -22,10 +22,21 @@ slot, tiers and ship classes). The viewer names, groups and
 filters ships with it, and the converter uses it to name the other ships of a
 replay (a replay stores only their numbers).
 
-**`models`** writes each ship's armour model, the plates the game resolves
-hits against, scaled to metres: the hull drawn in the viewer (three levels of
-detail) and, beside it, the plates grouped by thickness in millimetres, so
-hits can be coloured by the plate they struck. Turrets are not placed yet.
+**`models`** writes each ship as the game draws it, scaled to metres, one
+`.glb` per ship: the hull sections with the superstructure, and every module
+the ship carries in its top configuration on its mount point: main and
+secondary turrets (each turret turns about its own pivot, its guns elevate
+about theirs; an after turret is marked as built facing aft), AA mounts,
+directors, finders, radars, torpedo tubes and catapults. Rigging, rails and the
+flag pole are `aerial` (drawn, not counted in the ship's size). Three levels of
+detail, all the game's own: the finest whole, the game's next one, and the
+first after that with at least 600 triangles (`lod0`, `lod1`, `lod2`); a part
+of more than 65,000 vertices is split (`hull`, `hull.2`, ...). Beside it, under
+`dm`, the armour plates the game resolves hits against, grouped by thickness in
+millimetres, so hits can be coloured by the plate they struck. Left out: the
+broken section ends the game shows only once a ship breaks apart. A ship whose
+drawn model cannot be read gets its armour shell as its hull. Ships are large:
+a battleship is about 5-9 MB, the whole pack several GB.
 `--only Yamato` builds just the ships whose name contains it.
 
 Both stay on your machine; nothing is uploaded or shared.

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0
+
+- `models` writes each ship as the game draws it instead of its armour shell: the hull sections with the
+  superstructure, and every module of the top configuration on its mount point (main and secondary turrets,
+  AA mounts, directors, finders, radars, torpedo tubes, catapults, the flag pole; a mount on a turret turns
+  with it). Read from the game's asset database (`content/assets.bin`: models, visuals, skeletons, render sets,
+  levels of detail) and the meshoptimizer-coded `.geometry` buffers, with decoders written for this tool
+  (`meshopt.py`, `geometry.py`, `assetsbin.py`, `shipvisual.py`).
+- Turrets are `turret.N` (yaw about the turret's own bone, `rest`: the way it was built facing, an after turret
+  aft) with their guns as `gun.N` (pitch about the gun bone), main battery first, then the secondaries.
+  Rigging, rails and the flag pole are `aerial`.
+- Levels of detail are the game's own: `lod0` the finest whole (never simplified), `lod1` the game's next,
+  `lod2` the first after that with at least 600 triangles; each level as the game draws it at that distance
+  (modules at their own level there, left out where the game no longer draws them). A part over 65,000
+  vertices is split into `hull`, `hull.2`, ... for the viewer.
+- Left out: the broken section ends and their insides, shown only once a ship breaks apart.
+- The armour plates stay under `dm` by thickness; they and the scale now come from the top hull. A ship whose
+  drawn model cannot be read keeps the armour shell as before.
+- The pack is much larger than before (a battleship about 5-9 MB, a destroyer about 4 MB).
+
 ## 0.5.0
 
 - Every row says which side of the map its team plays (`mapSide` 1 / 2, `mapSideFrom`): battles recorded
