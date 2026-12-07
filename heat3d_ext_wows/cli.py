@@ -1,7 +1,7 @@
 """
 heat3d-wows-replay <replays or folders> -o <out>
 heat3d-wows-replay catalog [-o catalog.json] [--game <folder>]
-heat3d-wows-replay models [-o <folder>] [--game <folder>] [--only <name> ...] [--no-textures]
+heat3d-wows-replay models [-o <folder>] [--game <folder>] [--only <name> ...] [--no-textures] [--no-permoflages]
 
 Each World of Warships replay into `<out>/<map>/<match>.parquet`,
 `<match>.match.json` and the sidecar `<match>.messages.parquet` (everything
@@ -59,6 +59,8 @@ def _install_verb(argv: list[str]) -> int:
         ap.add_argument("--only", nargs="+", help="just the ships whose parameter name contains these")
         ap.add_argument("--no-textures", action="store_true", help="shapes only: no materials, colours or images "
                         "(a smaller pack)")
+        ap.add_argument("--no-permoflages", action="store_true", help="every ship in its base paint and base models "
+                        "(no native permanent camouflage, no material variants)")
     args = ap.parse_args(argv[1:])
     try:
         game = gamefiles.find_install(args.game)
@@ -76,7 +78,7 @@ def _install_verb(argv: list[str]) -> int:
     out = Path(args.out) if args.out else _levels("model-packs", "wows")
     out.mkdir(parents=True, exist_ok=True)
     r = shippack.write_pack(game, out, source=source, only=args.only, say=lambda t: print(t, file=sys.stderr),
-                            textures_on=not args.no_textures)
+                            textures_on=not args.no_textures, permoflages=not args.no_permoflages)
     size = sum(f.stat().st_size for f in out.glob("*.glb"))
     print(f"{out}: {len(r['units'])} ships, {size / 1e6:.0f} MB; {len(r['missing'])} without a model in this install")
     return 0 if r["units"] else 1

@@ -39,17 +39,38 @@ millimetres, so hits can be coloured by the plate they struck. Left out: the
 broken section ends the game shows only once a ship breaks apart. A ship whose
 drawn model cannot be read gets its armour shell as its hull.
 
-Each ship is painted as in the game without camouflage: every part has one
-primitive per material, with the material's base-colour texture (from the
-game's DDS files, at most 1,024 px, JPEG; PNG where it is alpha-tested), texture
-coordinates and a colour per vertex (the texture's colour there, for a draw
-without the texture). Grilles and nets are alpha-tested (`MASK` with the game's
-cutoff), glass is `BLEND`, rigging and rails are drawn from both sides. At most
-about 3 MB of images per ship. Normal, gloss and detail maps are not written.
+Each ship is painted as in the game: every part has one primitive per
+material, with the material's base-colour texture (from the game's DDS files,
+at most 1,024 px, JPEG; PNG where it is alpha-tested), texture coordinates and a
+colour per vertex (the texture's colour there, for a draw without the texture).
+Grilles and nets are alpha-tested (`MASK` with the game's cutoff), glass is
+`BLEND`, rigging and rails are drawn from both sides. At most about 3 MB of
+base-colour images per ship.
+
+On the finest level (`lod0`) each material also has its normal map
+(`normalTexture`, glTF's +Y-up convention, the game's own) and its metal and
+gloss as glTF's metal/roughness map (`metallicRoughnessTexture`: red = ambient
+occlusion where the material has its own map, then also `occlusionTexture`;
+green = roughness = 1 - gloss; blue = metalness), each at most 512 px, JPEG, at
+most about 2 MB per ship. The coarser levels use the material's average
+roughness and metalness as numbers. Detail maps are not written.
+
+A ship the game gives a permanent camouflage of its own (its native
+permoflage: black ships, many tier X and premium ships) is drawn in that look:
+with its own hull and mount models where the permoflage has them, and the
+camouflage painted into the base colour as the game composes it (the
+camouflage texture as colour index into the first colour scheme, or as paint
+colour, on the painted areas the material's paint mask marks). The ship's base
+paint is kept as a second look: glTF material variants
+(`KHR_materials_variants`; the permanent camouflage is the default, the base
+paint the variant named `base`), listed in `model-pack.json` under `variants`.
+Other camouflages (bought, limited or event ones) are not written. The
+camouflage's metal/gloss changes are not baked. `--no-permoflages` draws every
+ship in its base paint and base models.
 `--no-textures` writes the shapes only.
 
-Ships are large: a battleship is about 12 MB, a carrier about 16 MB, the whole
-pack over 10 GB (about 5 GB with `--no-textures`).
+Ships are large: a battleship is about 13 MB, a carrier about 17 MB, the whole
+pack about 14 GB (about 5 GB with `--no-textures`).
 `--only Yamato` builds just the ships whose name contains it.
 
 Both stay on your machine; nothing is uploaded or shared.

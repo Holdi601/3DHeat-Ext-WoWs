@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.8.0
+
+- Normal and metal/roughness maps on the finest level (`lod0`) of each ship: the material's `normalMap` as
+  glTF `normalTexture` (the game's map holds x and y in red and green with +y up, as glTF; checked on the real
+  maps, whose height field only adds up that way; its blue channel is not z, so z is rebuilt), its
+  `metallicGlossMap` and `ambientOcclusionMap` as `metallicRoughnessTexture` (red = ambient occlusion where the
+  material has its own map, then also `occlusionTexture`; green = roughness = 1 - the game's gloss in red; blue
+  = metalness, the game's green). JPEG quality 90, at most 512 px, at most about 2 MB per ship (the densest
+  halved first). `lod1` and `lod2` reference no maps: they carry the material's average roughness and
+  metalness as `roughnessFactor` / `metallicFactor`.
+- Native permoflages: a ship the game gives a permanent camouflage of its own (`nativePermoflage`: black ships,
+  many tier X and premium ships; 636 of 1,257 ships in the current build, 538 with a camouflage drawn from
+  `camouflages.xml`, 133 with their own models) is written as the game draws it by default: the permoflage's
+  own hull and mount models where it has them (`hullConfig` / `nodesConfig`), and its camouflage baked into the
+  base colour of each material it repaints. The camouflage entry for the ship is the one naming it, else one
+  of its ship groups; its texture per part category (`Hull`, `DeckHouse`, `Bulge`, `Gun`, `Director`, `Misc`,
+  `Wire`, else `Tile`) is sampled at the part's texture coordinates times the category's scale; with a colour
+  scheme it is a colour index (black, red, green, blue = colours 0 to 3 of the first scheme, linear, their alpha
+  = cover), without one its colour is the paint. It goes on where the blue channel of the material's metal/gloss
+  map (the paint mask) is set, shaded by the base texture's own light and dark. Metal/gloss changes of a
+  camouflage are not baked.
+- Such a ship has glTF material variants (`KHR_materials_variants`, used, not required): the permanent
+  camouflage (`extras.default: true`, `source: "permanent"`, `label`) and the base paint (`base`, `source:
+  "default"`); `primitive.material` is the permanent look, and each repainted primitive on every level has its
+  `mappings`. At most about 3 MB of images per extra look. `model-pack.json` lists the variants per ship
+  (`variants`) and the permoflage (`permoflage`). `--no-permoflages` writes every ship in its base paint and
+  base models, as before.
+- The unit file's `asset.extras.version` is 3 and each ship's `key` changes, so packs written before are seen
+  as out of date. Ships are about 10-15 % larger (a battleship about 13 MB, a carrier about 17 MB).
+
 ## 0.7.0
 
 - `models` writes each ship with its materials and base-colour textures: every render set's material file

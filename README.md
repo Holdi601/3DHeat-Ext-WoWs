@@ -140,7 +140,8 @@ torpedo, consumable and upgrade with names and numbers, and `heat3d-wows-replay 
 ship as the game draws it (hull, superstructure, turrets that turn and guns that
 elevate, AA mounts, directors, radars, rigging; the game's own levels of detail,
 a light far level of at most about 8,000 triangles; painted with the game's own
-base-colour textures)
+base-colour textures, normal and metal/gloss maps, in the ship's own permanent
+camouflage where the game gives it one, its base paint as a second look)
 with its armour plates by thickness for the viewer; both stay on your machine. See [Catalogue and models](docs/catalog-models.md).
 
 ## Output

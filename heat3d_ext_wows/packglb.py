@@ -13,7 +13,11 @@ holds {source, version, game, gameBuild, unit, scale}.
 With materials (`Built.materials`, `Lod.attrs`), a part's mesh has one primitive per material sharing the part's
 vertices: POSITION, TEXCOORD_0 (float32), COLOR_0 (normalized bytes: the material's colour there) and the material
 (baseColorFactor, baseColorTexture -> an embedded JPEG or PNG image, alphaMode/alphaCutoff, doubleSided, extras.kind);
-a primitive left without texture coordinates gets the material's colour-only twin.
+a primitive left without texture coordinates gets the material's colour-only twin. On `lod0` a material also has
+its `normalTexture` and `metallicRoughnessTexture` (`occlusionTexture` = the same image where its red channel is
+ambient occlusion); `lod1`/`lod2` use constant metallic/roughness factors. With `Built.variants`, the root carries
+`KHR_materials_variants` (used, not required) and each primitive whose material differs per variant its
+`mappings`; `primitive.material` is the default variant's.
 
 The pack is written for the machine it is made on and stays there.
 """
@@ -98,6 +102,10 @@ class Built:
     #: 'MASK', 'BLEND'), cutoff, double, kind, factor (linear RGBA)}; `images`: (bytes, mime type) each.
     materials: list[dict] = field(default_factory=list)
     images: list[tuple[bytes, str]] = field(default_factory=list)
+    #: glTF material variants (KHR_materials_variants: {name, extras}); a material's `alt` {variant: {image,
+    #: factor}} is its look in a variant other than the default one (`default_variant`, the material's `image`).
+    variants: list[dict] = field(default_factory=list)
+    default_variant: int = 0
 
 
 def chain(tris: list[int], far_min: int = FAR_MIN, far_max: int | None = None) -> tuple[list[int], int | None]:
@@ -396,7 +404,8 @@ class _Bin:
                                "count": len(idx), "type": "SCALAR"})
         return {"primitives": [{"attributes": {"POSITION": pa}, "indices": len(self.accessors) - 1, "mode": 4}]}
 
-    def mesh_attrs(self, v: np.ndarray, f: np.ndarray, a: dict, material: "Callable[[int, bool], int | None]") -> dict:
+    def mesh_attrs(self, v: np.ndarray, f: np.ndarray, a: dict, material: "Callable[..., int | None]",
+                   mappings: "Callable[[int, bool], list | None] | None" = None) -> dict:
         """A part with materials: its vertices once (POSITION, TEXCOORD_0 where it has texture coordinates, COLOR_0),
         one primitive per material (`material(mat, flat)` -> the glTF material, or None)."""
         v = np.ascontiguousarray(v, np.float32)
@@ -433,6 +442,9 @@ class _Bin:
             prim = {"attributes": pa, "indices": len(self.accessors) - 1, "mode": 4}
             if m is not None:
                 prim["material"] = m
+                maps = mappings(k >> 1, bool(k & 1)) if mappings is not None else None
+                if maps:
+                    prim["extensions"] = {"KHR_materials_variants": {"mappings": maps}}
             prims.append(prim)
         return {"primitives": prims}
 
@@ -446,30 +458,43 @@ def part_rank(name: str) -> tuple:
             n, name)
 
 
-def _gltf_materials(built: Built, b: _Bin) -> tuple[list[dict], list[dict], list[dict], "Callable[[int, bool], int | None]"]:
+def _gltf_materials(built: Built, b: _Bin) -> tuple[list[dict], list[dict], list[dict], "Callable[..., int | None]"]:
     """The glTF images (embedded), textures and materials of `built.materials`: a textured material where its
-    image was read, and its colour-only twin (no texture) for parts left without texture coordinates."""
+    image was read, its colour-only twin (no texture) for parts left without texture coordinates; on the finest
+    level (`full`) with its normal and metal/roughness maps, on the coarser ones with constant roughness/metalness
+    only; per camouflage variant (`variant`, where the material has another image there) its own copy."""
     images = []
     for data, mime in built.images:
         images.append({"bufferView": b.add(data, 0), "mimeType": mime})
         b.views[-1].pop("target", None)
     textures = [{"sampler": 0, "source": i} for i in range(len(images))]
     mats: list[dict] = []
-    made: dict[tuple[int, bool], int] = {}
+    made: dict[tuple, int] = {}
 
-    def material(k: int, flat: bool) -> int | None:
+    def material(k: int, flat: bool, full: bool = True, variant: int | None = None) -> int | None:
         if not 0 <= k < len(built.materials):
             return None
         m = built.materials[k]
-        flat = flat or m.get("image") is None
-        if (k, flat) in made:
-            return made[(k, flat)]
-        pbr: dict = {"baseColorFactor": [round(float(x), 4) for x in m.get("factor", (1, 1, 1, 1))],
-                     "metallicFactor": 0.0, "roughnessFactor": 0.8}
+        alt = (m.get("alt") or {}).get(variant) if variant is not None else None
+        image = alt["image"] if alt else m.get("image")
+        flat = flat or image is None
+        full = full and not flat
+        key = (k, flat, full, variant if alt else None)
+        if key in made:
+            return made[key]
+        factor = alt["factor"] if alt and flat else m.get("factor", (1, 1, 1, 1))
+        pbr: dict = {"baseColorFactor": [round(float(x), 4) for x in factor],
+                     "metallicFactor": m.get("metallic", 0.0), "roughnessFactor": m.get("roughness", 0.8)}
         if not flat:
-            pbr["baseColorTexture"] = {"index": m["image"]}
-        g: dict = {"name": m.get("name", f"material{k}") + (" (colour)" if flat and m.get("image") is not None else ""),
-                   "pbrMetallicRoughness": pbr}
+            pbr["baseColorTexture"] = {"index": image}
+        name = m.get("name", f"material{k}") + (" (colour)" if flat and m.get("image") is not None else "")
+        g: dict = {"name": name + (f" ({built.variants[variant]['name']})" if alt else ""), "pbrMetallicRoughness": pbr}
+        if full and m.get("mr") is not None:
+            pbr.update(metallicRoughnessTexture={"index": m["mr"]}, metallicFactor=1.0, roughnessFactor=1.0)
+            if m.get("occlusion"):
+                g["occlusionTexture"] = {"index": m["mr"], "texCoord": 0}
+        if full and m.get("normal") is not None:
+            g["normalTexture"] = {"index": m["normal"], "texCoord": 0, "scale": 1}
         alpha = m.get("alpha", "OPAQUE")
         if alpha == "MASK" and not flat:
             g["alphaMode"] = "MASK"
@@ -481,10 +506,22 @@ def _gltf_materials(built: Built, b: _Bin) -> tuple[list[dict], list[dict], list
         if m.get("kind"):
             g["extras"] = {"kind": m["kind"]}
         mats.append(g)
-        made[(k, flat)] = len(mats) - 1
-        return made[(k, flat)]
+        made[key] = len(mats) - 1
+        return made[key]
 
     return images, textures, mats, material
+
+
+def _mappings(built: Built, k: int, flat: bool, full: bool, material) -> list[dict] | None:
+    """A primitive's `KHR_materials_variants` mappings: its material per variant, where any variant differs."""
+    if not built.variants or not 0 <= k < len(built.materials) or not built.materials[k].get("alt"):
+        return None
+    by: dict[int, list[int]] = {}
+    for vi in range(len(built.variants)):
+        by.setdefault(material(k, flat, full, vi), []).append(vi)
+    if len(by) < 2:
+        return None
+    return [{"material": m, "variants": vs} for m, vs in by.items() if m is not None]
 
 
 def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> int:
@@ -493,10 +530,21 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
     nodes: list[dict] = [{"name": "unit", "children": [], "extras": meta}]
     images, textures, materials, material = _gltf_materials(built, b) if built.materials else ([], [], [], None)
 
-    def add_node(name: str, parent: int, v=None, f=None, extras=None, attrs=None) -> int:
+    def add_node(name: str, parent: int, v=None, f=None, extras=None, attrs=None, full=True) -> int:
         n: dict = {"name": name}
         if v is not None and len(f):
-            meshes.append(b.mesh_attrs(v, f, attrs, material) if attrs is not None and material else b.mesh(v, f))
+            if attrs is not None and material:
+                default = built.default_variant if built.variants else None
+
+                def mat(k, flat):
+                    return material(k, flat, full, default)
+
+                def maps(k, flat):
+                    return _mappings(built, k, flat, full, material)
+
+                meshes.append(b.mesh_attrs(v, f, attrs, mat, maps))
+            else:
+                meshes.append(b.mesh(v, f))
             n["mesh"] = len(meshes) - 1
         if extras:
             n["extras"] = extras
@@ -514,7 +562,7 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
                 ex = {"joint": "yaw", "pivot": built.pivots["turret"]}
             elif ex is None and part == "gun" and "gun" in built.pivots:
                 ex = {"joint": "pitch", "pivot": built.pivots["gun"], "parent": "turret" if "turret" in built.pivots else None}
-            add_node(part, li, v, f, ex, lod.attrs.get(part))
+            add_node(part, li, v, f, ex, lod.attrs.get(part), full=k == 0)
     if built.dm:
         di = add_node("dm", 0)
         for name, v, f, extras in built.dm:
@@ -526,6 +574,9 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
     }
     if materials:
         gltf["materials"] = materials
+        if built.variants:
+            gltf["extensionsUsed"] = ["KHR_materials_variants"]
+            gltf["extensions"] = {"KHR_materials_variants": {"variants": built.variants}}
         if images:
             gltf.update(images=images, textures=textures,
                         samplers=[{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}])

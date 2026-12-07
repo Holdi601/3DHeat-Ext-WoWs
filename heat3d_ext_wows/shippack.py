@@ -10,10 +10,13 @@ English names, in the viewer's catalogue format (`3dheat-catalog`, version 1).
 sections with every mounted module (turrets as `turret.N` turning about their yaw bone with their guns as `gun.N`
 pitching about theirs, secondaries, AA mounts, directors, radars; rigging and the flag pole as `aerial`) at the
 game's own levels of detail (`shipvisual`, read from the asset database and the meshoptimizer-coded geometry), the
-top configuration's hull. Under `dm` the armour model (the plates the game resolves hits against) keeps each plate
+top configuration's hull; a ship with a native permoflage (the look the game gives it by default: black ships,
+tier X and premium permanent camouflages) as that look, the base paint as a second glTF material variant
+(`camouflage`). Under `dm` the armour model (the plates the game resolves hits against) keeps each plate
 group's thickness in mm (`extras.mm`, from the hull's `armor` table), so hits can be coloured by plate. A ship whose
-drawn model cannot be read gets its armour shell, simplified, as its hull. Every part keeps its materials and
-base-colour textures (`textures`; off with `textures_on=False`). The pack is for this machine only.
+drawn model cannot be read gets its armour shell, simplified, as its hull. Every part keeps its materials,
+base-colour textures and, on the finest level, normal and metal/roughness maps (`textures`; off with
+`textures_on=False`; permoflages off with `permoflages=False`). The pack is for this machine only.
 """
 
 from __future__ import annotations
@@ -27,14 +30,15 @@ import numpy as np
 import struct
 from collections import OrderedDict
 
-from . import armour, assetsbin, gamefiles, geometry, packglb, shipvisual, textures
+from . import armour, assetsbin, camouflage, gamefiles, geometry, packglb, shipvisual, textures
 
 GAME = "wows"
 #: The game's models are at this fraction of the real size; checked against each hull's stated length.
 MODEL_SCALE = 15.0
 #: The unit file's format (`asset.extras.version`): 2 = parts may hold several primitives, one per material, with
-#: texture coordinates, colours and base-colour images.
-UNIT_VERSION = 2
+#: texture coordinates, colours and base-colour images; 3 = also normal and metal/roughness maps on the finest
+#: level and the native permoflage as glTF material variants (KHR_materials_variants).
+UNIT_VERSION = 3
 BUDGETS = (14000, 4000, 1000)  # the armour shell's levels, for a ship whose drawn model cannot be read
 ASSETS = "content/assets.bin"
 SPECIES = {"Battleship": "battleship", "Cruiser": "cruiser", "Destroyer": "destroyer", "AirCarrier": "carrier",
@@ -159,6 +163,14 @@ def load_assets(pk: gamefiles.Packages) -> assetsbin.Assets | None:
         return None
 
 
+def load_camouflages(pk: gamefiles.Packages) -> camouflage.Camouflages | None:
+    """The install's camouflage table (`camouflages.xml`), or None where it cannot be read."""
+    try:
+        return camouflage.Camouflages(pk.read("camouflages.xml"))
+    except (KeyError, ValueError, OSError, SyntaxError):
+        return None
+
+
 class _Geometries:
     """The `.geometry` files read so far (the modules many ships share stay, the oldest go first)."""
 
@@ -213,6 +225,7 @@ def built_from_levels(levels: list[shipvisual.Level], joints: dict, paint: textu
     built = packglb.Built(lods, joints={k: v for k, v in joints.items() if k in lods[0].parts})
     if paint is not None:
         built.materials, built.images, paint.facts = paint.finish()
+        built.variants = paint.facts.pop("variants", [])
     return built
 
 
@@ -229,11 +242,21 @@ def _by_material(vf: tuple[np.ndarray, np.ndarray], a: dict) -> list[tuple]:
 
 def ship_model(pk: gamefiles.Packages, ship: dict, assets: assetsbin.Assets | None = None,
                geometries: Callable[[str], geometry.Geometry | None] | None = None,
-               tex: textures.Textures | None = None) -> tuple[packglb.Built, dict] | None:
+               tex: textures.Textures | None = None, look: camouflage.Native | None = None,
+               maps: bool = True) -> tuple[packglb.Built, dict] | None:
     """A ship's pack model and its facts, or None without one: the game's drawn model (hull sections, turrets, every
     mounted module, `shipvisual`) at the game's own levels of detail where the asset database has it, else the armour
     shell simplified; under `dm` the armour plates by thickness either way. The top configuration's hull. With
-    `tex`, the drawn model keeps its materials and base-colour textures (`textures`)."""
+    `tex`, the drawn model keeps its materials, base-colour textures and (`maps`) normal and metal/roughness maps
+    (`textures`). With the ship's native permoflage (`look`, `camouflage.native`) the model is drawn as the game
+    draws it by default: the permoflage's own hull and mount models where it has them, its camouflage as the
+    default material variant and the base paint as a second one."""
+    facts: dict = {}
+    if look is not None:
+        facts["permoflage"] = look.key
+        if look.geometry:
+            ship = camouflage.with_models(ship, look.entry)
+            facts["permoflageModels"] = True
     hull, comps = shipvisual.config(ship)
     if not hull or not hull.get("model"):
         return None
@@ -249,13 +272,25 @@ def ship_model(pk: gamefiles.Packages, ship: dict, assets: assetsbin.Assets | No
     scale = MODEL_SCALE
     if stated and extent and abs(stated / extent - MODEL_SCALE) / MODEL_SCALE < 0.15:
         scale = stated / extent
-    facts: dict = {"scale": round(scale, 4), "plates": len(pieces), "geometry": geo}
+    facts.update({"scale": round(scale, 4), "plates": len(pieces), "geometry": geo})
     sm = None
     if assets is not None:
         sm = shipvisual.build(assets, geometries or _Geometries(pk), hull["model"], comps, scale)
     if sm is not None and sm.levels and sm.levels[0].tris:
-        paint = textures.Paint(tex) if tex is not None else None
+        paint = None
+        if tex is not None:
+            looks = []
+            if look is not None and look.camo is not None:
+                looks.append(camouflage.Look(tex, look.camo, look.colours, look.key,
+                                             {"label": look.label, "source": "permanent"}))
+            paint = textures.Paint(tex, looks, maps)
         built = built_from_levels(sm.levels, sm.joints, paint)
+        if built.variants and not paint.facts.get("repainted"):
+            built.variants = []  # the camouflage repaints nothing on this model: one look only
+            for mt in built.materials:
+                mt.pop("alt", None)
+        if built.variants:
+            facts["variants"] = [{"name": v["name"], **v["extras"]} for v in built.variants]
         facts.update({"drawn": "visual", "mounts": sm.mounts, "gameLods": [lv.tris for lv in sm.levels]})
         if paint is not None:
             facts.update(paint.facts)
@@ -280,7 +315,7 @@ def ship_model(pk: gamefiles.Packages, ship: dict, assets: assetsbin.Assets | No
 
 
 def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None = None,
-               say: Callable[[str], None] = print, textures_on: bool = True) -> dict:
+               say: Callable[[str], None] = print, textures_on: bool = True, permoflages: bool = True) -> dict:
     pk = gamefiles.Packages(game)
     gp = gamefiles.game_params(pk)
     texts = gamefiles.messages(pk)
@@ -293,9 +328,11 @@ def write_pack(game: Path, out_dir: Path, *, source: str, only: list[str] | None
         say("the asset database could not be read: ships get their armour shell only")
     geometries = _Geometries(pk)
     tex = textures.Textures(pk, assets) if assets is not None and textures_on else None
+    camos = load_camouflages(pk) if permoflages else None
     units, missing = {}, []
     for key, s in sorted(ships.items()):
-        got = ship_model(pk, s, assets, geometries, tex)
+        look = camouflage.native(gp, key, s, camos, texts) if permoflages else None
+        got = ship_model(pk, s, assets, geometries, tex, look)
         if got is None:
             missing.append(key)
             continue
