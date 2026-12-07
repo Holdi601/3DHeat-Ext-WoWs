@@ -145,6 +145,8 @@ SPEC = Spec(
     description="World of Warships replays into matches for the 3DHeat viewer",
     module="heat3d_ext_wows.standalone_spec",
     games=[GameSpec(key="wows", label="World of Warships", find=_find, subdir="wows", build=_build,
+                    # 0.8.0: ship unit files v3; a pack (or catalogue) of an older version is outdated
+                    output_version="0.8.0",
                     platforms=("windows-x64", "linux-x64", "macos-arm64"), **_hooks(**HOOKS))],
     tasks=[
         Task("replays", "Convert replays",

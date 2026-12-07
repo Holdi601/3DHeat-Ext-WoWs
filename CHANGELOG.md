@@ -29,6 +29,8 @@
   base models, as before.
 - The unit file's `asset.extras.version` is 3 and each ship's `key` changes, so packs written before are seen
   as out of date. Ships are about 10-15 % larger (a battleship about 13 MB, a carrier about 17 MB).
+- The app's `status` calls a ship pack (and catalogue) written before 0.8.0 outdated (there was no output version),
+  so the normal extract writes it again with the version 3 unit files.
 
 ## 0.7.0
 
