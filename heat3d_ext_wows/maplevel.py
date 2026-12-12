@@ -4,15 +4,20 @@ A World of Warships map as a 3DHeat level: `<out>/<map>/<map>.glb` with `<map>.j
 The `.glb` (glTF 2.0, one buffer) holds, in the replay tables' frame (glb x = game x east, y = game y up, z = -game z:
 the tables' `flipZ`, so a ship's row lands where it sailed):
 
-- `ground:<map>`: the terrain (heights from `terrain.bin`, simplified where it is flat) with a baked colour image
-  (`ground_colour`: sea floor by depth, beach, grass, rock on steep slopes, darker green where the map's trees
-  stand).
+- `ground:<map>`: the terrain (heights from `terrain.bin`, simplified where it is flat) with a baked colour image:
+  the island tiles' own colours painted from above (`mapcolour`: the game's ground layers mixed by each tile's
+  weight image, the weather's snow on upward faces), and where no tile lies a colour from heights and slopes
+  (`ground_colour`: sea floor by depth, beach, land in the tiles' mean colour, rock on steep slopes, the trees'
+  colour where they stand).
 - `ground:<map> rocks`: the space's rock and cliff models (`nature/tile`), one level of detail picked per model by
-  a triangle budget, each in its material's mean colour (COLOR_0).
+  a triangle budget; island tiles coloured per vertex as above, other models in their material's mean colour
+  (COLOR_0).
+- `plants:<map> <kind>`: each kind of tree or bush of `forest.bin` as one instanced node (`EXT_mesh_gpu_instancing`:
+  every tree's place, turn and size) with a near and a far shape (`mapplants`).
 - `structure:<map> buildings`: buildings, lighthouses, landmarks, wharves, as the rocks.
 - `water:<map>`: the sea at height 0 over the whole terrain.
 
-Underwater models, animals, birds, vehicles, boats and the trees themselves are left out (`skip_reason`), and so is
+Underwater models and plants, animals, birds, vehicles and boats are left out (`skip_reason`), and so is
 the horizon's scenery and sky effects (clouds, auroras) reaching beyond the terrain's square or 300 units up.
 """
 
@@ -28,7 +33,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import assetsbin, geometry, space
+from . import assetsbin, geometry, mapcolour, mapplants, space
 from .packglb import _Bin, simplify
 
 FORMAT = "heat3d-wows-level"
@@ -93,10 +98,40 @@ def _lerp(a, b, w):
     return a + (b - a) * np.asarray(w, np.float32)[..., None]
 
 
-def ground_colour(t: space.Terrain, side: int, trees: np.ndarray | None = None) -> np.ndarray:
+def sea_colour(h: np.ndarray) -> np.ndarray:
+    """The sea floor's colour at height `h` (below 0): sand in the shallows, blue-grey deep down."""
+    deep = np.clip(-np.asarray(h, np.float32) / 20.0, 0, 1) ** 0.7
+    return _lerp((176, 168, 128), (40, 66, 84), deep)
+
+
+def under_water(c: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Colours (bytes) of points at height `y` that the sea covers fading into the sea floor's colour within the
+    first 2 units below the surface (a tile's skirt is painted for the shore, not for the bottom)."""
+    w = np.clip(-np.asarray(y, np.float32) / 2.0, 0, 1)
+    if not w.any():
+        return c
+    return np.clip(c + (sea_colour(y) - c) * w[:, None], 0, 255).astype(np.uint8)
+
+
+#: The land's colours where a map gives none: (low, high, trees).
+GRASS = ((96, 116, 66), (132, 120, 90), (56, 82, 44))
+
+
+def land_palette(mean: np.ndarray | None, trees: tuple | None = None) -> tuple:
+    """(low, high, trees) land colours from the island tiles' mean colour (`mean`, RGB) and the trees' leaves:
+    the low land in the tiles' colour, the heights a little lighter and greyer. GRASS where there is no mean."""
+    if mean is None:
+        return GRASS if trees is None else (GRASS[0], GRASS[1], tuple(trees))
+    m = np.asarray(mean, np.float32)
+    high = m + (np.array([140, 134, 126], np.float32) - m) * 0.3
+    tree = trees if trees is not None else tuple((m * 0.7).astype(int))
+    return tuple(int(x) for x in m), tuple(int(x) for x in high), tuple(int(x) for x in tree)
+
+
+def ground_colour(t: space.Terrain, side: int, trees: np.ndarray | None = None, palette: tuple = GRASS) -> np.ndarray:
     """The ground's colour as an RGB image over the terrain, north at the top: sea floor by depth (sand in the
-    shallows, blue-grey deep down), a beach up to 1.2 units, grass rising to dry brown on the heights, rock on
-    slopes, a darker green under trees."""
+    shallows, blue-grey deep down), a beach up to 1.2 units, the land in `palette` (low rising to high, the trees'
+    colour under trees), rock on slopes."""
     s = (np.arange(side) + 0.5) / side * t.size
     X, Z = np.meshgrid(t.x0 + s, t.z0 + t.size - s)
     h = t.sample(X, Z).astype(np.float32)
@@ -104,16 +139,16 @@ def ground_colour(t: space.Terrain, side: int, trees: np.ndarray | None = None) 
     gz, gx = np.gradient(h, px)
     slope = np.hypot(gx, gz)
     top = max(float(h.max()), 5.0)
-    deep = np.clip(-h / 20.0, 0, 1) ** 0.7
-    sea = _lerp((176, 168, 128), (40, 66, 84), deep)
+    sea = sea_colour(h)
     land_up = np.clip(h / top, 0, 1)
-    land = _lerp((96, 116, 66), (132, 120, 90), land_up ** 0.8)
+    low, high, tree_rgb = palette
+    land = _lerp(low, high, land_up ** 0.8)
     rock = np.clip((slope - 0.5) / 0.9, 0, 1)
     land = _lerp(land, (122, 118, 112), rock)
     if trees is not None and len(trees):
         v = vegetation(trees, t, side)
         cover = np.clip(v / max(1e-6, (px * px) * 0.06), 0, 1)
-        land = _lerp(land, (56, 82, 44), cover * (1 - rock) * 0.85)
+        land = _lerp(land, tree_rgb, cover * (1 - rock) * 0.85)
     beach = _lerp((194, 180, 132), land, np.clip((h - 0.6) / 0.8, 0, 1))
     out = np.where((h < 0)[..., None], sea, beach)
     return np.clip(out, 0, 255).astype(np.uint8)
@@ -166,10 +201,13 @@ def lod_for(vis: assetsbin.Visual, geo: geometry.Geometry, budget: int) -> list[
     return nonzero[-1] if nonzero else []
 
 
-def placed_mesh(src: Source, matrix: np.ndarray, budget: int, colour: Callable[[str], tuple[int, int, int]]
+def placed_mesh(src: Source, matrix: np.ndarray, budget: int, colour: Callable[[str], tuple[int, int, int]],
+                look: Callable[[str], "mapcolour.TileLook | None"] | None = None
                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """A placed model in the glb frame: vertices, triangles, per-vertex colour (RGB bytes)."""
+    """A placed model in the glb frame: vertices, triangles, per-vertex colour (RGB bytes). Render sets whose
+    material `look` knows (island tiles) are coloured per vertex from their texture coordinates and normals."""
     vs, fs, cs = [], [], []
+    tiles = []  # (first vertex, count, look, uv)
     base = 0
     for rn in lod_for(src.visual, src.geometry, budget):
         rs = src.visual.render_sets.get(rn)
@@ -184,6 +222,10 @@ def placed_mesh(src: Source, matrix: np.ndarray, budget: int, colour: Callable[[
         vs.append(p[:, :3])
         fs.append(idx + base)
         cs.append(np.tile(np.asarray(colour(rs.mfm), np.uint8), (len(pos), 1)))
+        tl = look(rs.mfm) if look is not None and rs.mfm else None
+        uv = src.geometry.uv(rs.vertices) if tl is not None else None
+        if tl is not None and uv is not None and len(uv) == len(pos):
+            tiles.append((base, len(pos), tl, uv))
         base += len(pos)
     if not vs:
         return None
@@ -192,7 +234,13 @@ def placed_mesh(src: Source, matrix: np.ndarray, budget: int, colour: Callable[[
     if np.linalg.det(matrix[:3, :3]) < 0:  # a mirrored placement keeps its faces outward
         f = f[:, ::-1]
     v[:, 2] = -v[:, 2]
-    return v, f[:, ::-1].copy(), np.concatenate(cs)
+    f = f[:, ::-1].copy()
+    c = np.concatenate(cs)
+    if tiles:
+        up = mapcolour.vertex_normals_up(v, f)
+        for at, n, tl, uv in tiles:
+            c[at:at + n] = under_water(tl.colour(uv, up[at:at + n]), v[at:at + n, 1])
+    return v, f, c
 
 
 #: How far a placed model may reach past the terrain's square, and above the sea, and stay in the level.
@@ -235,9 +283,22 @@ class Group:
 # ------------------------------------------------------------------ glb
 
 
-def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict) -> int:
+def _normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    fn = np.cross(b - a, c - a).astype(np.float64)
+    vn = np.zeros((len(v), 3), np.float64)
+    for k in range(3):
+        np.add.at(vn, f[:, k], fn)
+    ln = np.linalg.norm(vn, axis=1, keepdims=True)
+    return np.where(ln > 0, vn / np.maximum(ln, 1e-12), [0, 1, 0]).astype(np.float32)
+
+
+def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict,
+              plants: list | None = None, map_name: str = "") -> int:
     """A level `.glb`: each part {name, v, f, uv?, col?} a node and mesh; parts with `uv` use the one ground image
-    (JPEG), parts with `col` draw their vertex colours."""
+    (JPEG), parts with `col` draw their vertex colours. Each of `plants` (`mapplants.PlantKind`) is a node
+    `plants:<map> <kind>` with `EXT_mesh_gpu_instancing` (TRANSLATION, ROTATION as normalised shorts, SCALE) over
+    its near shape, its far shape's mesh in `extras.lods`."""
     b = _Bin()
     meshes, nodes, materials, textures, images = [], [], [], [], []
     if image is not None:
@@ -276,6 +337,45 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict) 
         meshes.append({"name": part["name"], "primitives": [{"attributes": attrs, "indices": len(b.accessors) - 1,
                                                              "material": mat, "mode": 4}]})
         nodes.append({"name": part["name"], "mesh": len(meshes) - 1})
+
+    def shape_mesh(name: str, shape: tuple) -> int:
+        v, f, c = shape
+        v = np.ascontiguousarray(v, np.float32)
+        n = _normals(v, np.asarray(f, np.int64))
+        acc = []
+        for data, comp, typ, extra in ((v, 5126, "VEC3", {"min": v.min(0).tolist(), "max": v.max(0).tolist()}),
+                                       (n, 5126, "VEC3", {}), (np.ascontiguousarray(c, np.uint8), 5121, "VEC3",
+                                                              {"normalized": True})):
+            b.accessors.append({"bufferView": b.add(data.tobytes(), 34962), "componentType": comp,
+                                "count": len(data), "type": typ, **extra})
+            acc.append(len(b.accessors) - 1)
+        fi = np.ascontiguousarray(f, np.uint32).reshape(-1)
+        b.accessors.append({"bufferView": b.add(fi.tobytes(), 34963), "componentType": 5125, "count": len(fi),
+                            "type": "SCALAR"})
+        meshes.append({"name": name, "primitives": [{"attributes": {"POSITION": acc[0], "NORMAL": acc[1],
+                                                                    "COLOR_0": acc[2]},
+                                                     "indices": len(b.accessors) - 1, "material": plain, "mode": 4}]})
+        return len(meshes) - 1
+
+    for pk in plants or []:
+        label = f"plants:{map_name} {pk.name}"
+        near = shape_mesh(label, pk.near)
+        far = shape_mesh(f"{label} far", pk.far)
+        t = np.ascontiguousarray(pk.translation, np.float32)
+        r = np.ascontiguousarray(pk.rotation, np.int16)
+        sc = np.ascontiguousarray(np.repeat(np.asarray(pk.scale, np.float32)[:, None], 3, 1))
+        ids = []
+        for data, comp, typ, extra in ((t, 5126, "VEC3", {"min": t.min(0).tolist(), "max": t.max(0).tolist()}),
+                                       (r, 5122, "VEC4", {"normalized": True}), (sc, 5126, "VEC3", {})):
+            b.accessors.append({"bufferView": b.add(data.tobytes(), 0), "componentType": comp, "count": len(data),
+                                "type": typ, **extra})
+            b.views[b.accessors[-1]["bufferView"]].pop("target", None)
+            ids.append(len(b.accessors) - 1)
+        nodes.append({"name": label, "mesh": near,
+                      "extensions": {"EXT_mesh_gpu_instancing": {"attributes": {
+                          "TRANSLATION": ids[0], "ROTATION": ids[1], "SCALE": ids[2]}}},
+                      "extras": {"kind": pk.name, "family": pk.family, "lods": [far], "height": round(pk.height, 4),
+                                 "count": pk.count}})
     gltf = {
         "asset": {"version": "2.0", "generator": extras.get("source", "heat3d-wows-replay"), "extras": extras},
         "scene": 0,
@@ -289,6 +389,8 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict) 
     }
     if images:
         gltf.update(images=images, textures=textures, samplers=[{"magFilter": 9729, "minFilter": 9987}])
+    if plants:
+        gltf["extensionsUsed"] = ["EXT_mesh_gpu_instancing"]
     js = json.dumps(gltf, separators=(",", ":")).encode()
     js += b" " * ((-len(js)) % 4)
     body = b"".join(b.chunks)
@@ -329,6 +431,7 @@ class MapFiles:
     minimap: bytes | None = None
     title: str = ""
     game_build: str = ""
+    ubersettings: bytes | None = None
 
 
 def read_trees(data: bytes | None) -> np.ndarray:
@@ -357,9 +460,14 @@ def play_area(name: str, bounds: space.Bounds | None, t: space.Terrain) -> dict:
 
 def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callable[[int], Source | None] | None = None,
           colour: Callable[[str], tuple[int, int, int]] | None = None, source: str = "heat3d-wows-replay",
+          look: Callable[[str], "mapcolour.TileLook | None"] | None = None,
+          plant_box: Callable[[str], tuple | None] | None = None,
+          plant_colours: Callable[[str, str], tuple] | None = None, plants: bool = True,
           log: Callable[[str], None] = lambda _t: None) -> dict:
     """Writes `<out>/<map>/<map>.glb`, `<map>.json` and `<map>_minimap.png`; returns the JSON document.
-    `sources(id)` gives a placed model's visual and geometry (None: not drawn)."""
+    `sources(id)` gives a placed model's visual and geometry (None: not drawn); `look(mfm)` an island tile
+    material's colours (None: not a tile); `plant_box(stsdk)` and `plant_colours(stsdk, kind)` a plant kind's size
+    and (leaves, trunk) colours; `plants=False` leaves the trees out."""
     t0 = time.time()
     step, budget, rock_budget, building_budget, side = DETAIL[detail]
     settings = space.read_settings(files.settings)
@@ -371,12 +479,15 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
     uv = np.stack([(tv[:, 0] - terrain.x0) / terrain.size, (tv[:, 2] + terrain.z0 + terrain.size) / terrain.size], 1)
     secs["terrain"] = round(time.time() - t, 2)
     t = time.time()
-    trees = read_trees(files.forest)
-    land_trees = trees[trees[:, 1] > 0.2] if len(trees) else trees
-    img = ground_colour(terrain, side, land_trees)
-    image = jpeg(img)
-    secs["groundColour"] = round(time.time() - t, 2)
-    log(f"{files.name}: terrain {len(tf):,} triangles, ground image {side} px")
+    forest = mapplants.read_forest(files.forest)
+    on_land = np.ones(len(forest.xyz), bool)
+    for k in forest.kinds:
+        if k.underwater:
+            on_land[k.first:k.first + k.count] = False
+    land_trees = forest.xyz[on_land & (forest.xyz[:, 1] > 0.2)] if len(forest.xyz) else forest.xyz
+    splat = mapcolour.GroundSplat(terrain.x0, terrain.z0, terrain.size, side)
+    tiles_painted = 0
+    log(f"{files.name}: terrain {len(tf):,} triangles")
 
     t = time.time()
     groups = {"rocks": Group(), "buildings": Group()}
@@ -397,13 +508,46 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
             continue
         g = group_of(src.path)
         got = placed_mesh(src, inst.matrix, rock_budget if g == "rocks" else building_budget,
-                          colour or (lambda _m: (140, 136, 128)))
+                          colour or (lambda _m: (140, 136, 128)), look if g == "rocks" else None)
         if got is not None and not within(got[0], terrain):
             left_out["outside the map"] = left_out.get("outside the map", 0) + 1
             continue
         if got is not None:
             groups[g].add(*got)
+            if g == "rocks" and look is not None and any(look(rs.mfm) for rs in src.visual.render_sets.values()
+                                                         if rs.mfm):
+                splat.add(*got)
+                tiles_painted += 1
     secs["models"] = round(time.time() - t, 2)
+
+    t = time.time()
+    kinds, plants_left = [], {}
+    if plants and len(forest.xyz):
+        def keep(xyz):
+            return ((xyz[:, 0] >= terrain.x0) & (xyz[:, 0] <= terrain.x0 + terrain.size)
+                    & (xyz[:, 2] >= terrain.z0) & (xyz[:, 2] <= terrain.z0 + terrain.size))
+
+        kinds, plants_left = mapplants.plant_kinds(
+            forest, plant_box or (lambda _p: None),
+            plant_colours or (lambda _p, n: mapplants.kind_colours(None, n)), keep)
+    secs["plants"] = round(time.time() - t, 2)
+
+    t = time.time()
+    cov = splat.coverage
+    above = cov & (splat.top > 0.5)
+    tile_mean = splat.rgb[above].mean(0) if above.sum() > 64 else None
+    leaves = None
+    if kinds:
+        w = np.array([k.count for k in kinds], np.float64)
+        leaves = tuple(int(x) for x in (np.array([k.near[2][0] for k in kinds], np.float64) * w[:, None]).sum(0)
+                       / w.sum())
+    palette = land_palette(tile_mean, leaves)
+    img = splat.over(ground_colour(terrain, side, land_trees, palette)) if tiles_painted else \
+        ground_colour(terrain, side, land_trees, palette)
+    image = jpeg(img)
+    secs["groundColour"] = round(time.time() - t, 2)
+    log(f"{files.name}: ground image {side} px, {tiles_painted} tiles painted, "
+        f"{sum(k.count for k in kinds):,} plants in {len(kinds)} kinds")
 
     name = files.name
     half = terrain.size / 2
@@ -423,7 +567,7 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
     extras = {"source": source, "game": "wows", "gameBuild": files.game_build, "level": name,
               "coordinates": COORDINATES, "waterLevel": 0.0}
     t = time.time()
-    glb_bytes = write_glb(folder / f"{name}.glb", parts, image, extras)
+    glb_bytes = write_glb(folder / f"{name}.glb", parts, image, extras, kinds, name)
     secs["write"] = round(time.time() - t, 2)
     if files.minimap:
         (folder / f"{name}_minimap.png").write_bytes(files.minimap)
@@ -449,7 +593,13 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
             "kind": "minimap", "file": f"{name}_minimap.png", "gameRect": area, "imageTopIs": "north (game z max)"}],
         "parts": {
             "terrain": {"triangles": int(len(tf)), "grid": int(terrain.heights.shape[0]), "step": step},
-            "groundColour": {"pixels": side, "trees": int(len(land_trees))},
+            "groundColour": {"pixels": side, "trees": int(len(land_trees)), "tilesPainted": tiles_painted,
+                             "paintedShare": round(float(cov.mean()), 4),
+                             "landColour": None if tile_mean is None else [int(x) for x in tile_mean]},
+            "plants": {"kinds": [{"name": k.name, "family": k.family, "trees": k.count,
+                                  "height": round(k.height, 3), "nearTriangles": int(len(k.near[1])),
+                                  "farTriangles": int(len(k.far[1]))} for k in kinds],
+                       "trees": int(sum(k.count for k in kinds)), "leftOut": dict(sorted(plants_left.items()))},
             "rocks": {"models": groups["rocks"].models, "triangles": groups["rocks"].tris, "lodBudget": rock_budget},
             "buildings": {"models": groups["buildings"].models, "triangles": groups["buildings"].tris,
                           "lodBudget": building_budget},

@@ -12,7 +12,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import assetsbin, gamefiles, geometry, maplevel, space
+from . import assetsbin, gamefiles, geometry, mapcolour, mapplants, maplevel, space
 
 NEEDS = ("space.settings", "terrain.bin")
 
@@ -62,6 +62,9 @@ class Install:
         self._geo: dict[str, geometry.Geometry | None] = {}
         self._colour: dict[str, tuple[int, int, int]] = {}
         self._tex = None
+        self._looks: dict[tuple, mapcolour.TileLook | None] = {}
+        self._layers: dict[str, list] = {}
+        self._plants: dict[str, tuple] = {}
 
     @property
     def build(self) -> str:
@@ -96,6 +99,81 @@ class Install:
             self._colour[mfm] = rgb
         return self._colour[mfm]
 
+    def _textures(self):
+        from . import textures
+
+        if self._tex is None:
+            self._tex = textures.Textures(self.pk, self.assets, keep=8)
+        return self._tex
+
+    def _array(self, path: str) -> list:
+        if path not in self._layers:
+            try:
+                self._layers[path] = mapcolour.array_layers(self.pk.read(path), 64) if path in self.pk.files else []
+            except Exception:  # noqa: BLE001 - an unreadable array leaves the tile its mean colour
+                self._layers[path] = []
+        return self._layers[path]
+
+    def weather(self, name: str) -> mapcolour.Weather:
+        p = f"spaces/{name}/space.ubersettings"
+        snow, ah = mapcolour.read_weather(self.pk.read(p) if p in self.pk.files else None)
+        w = mapcolour.Weather(snow)
+        layers = self._array(ah) if ah else []
+        if layers:
+            w.snow_colour = tuple(float(x) for x in mapcolour.mean_rgb(layers[0]))
+        return w
+
+    def looks(self, name: str):
+        """mfm -> the island tile material's colours (`mapcolour.TileLook`), None for any other material."""
+        weather = self.weather(name)
+
+        def get(mfm: str) -> mapcolour.TileLook | None:
+            key = (mfm, weather.snow)
+            if key not in self._looks:
+                tl = None
+                try:
+                    m = self._textures().material(mfm) if mfm else None
+                    arr, blend = (m.props.get("AHArray"), m.props.get("blendMap")) if m is not None else (None, None)
+                    if isinstance(arr, str) and isinstance(blend, str):
+                        layers = self._array(arr)
+                        idx = m.props.get("g_tilesIndex")
+                        idx = [int(i) for i in idx] if isinstance(idx, list) else list(range(len(layers)))
+                        pick = [layers[i] for i in idx if 0 <= i < len(layers)]
+                        bimg = self._textures().image(blend, 256)
+                        od = m.props.get("ODMap")
+                        oimg = self._textures().image(od, 256) if isinstance(od, str) else None
+                        op = m.props.get("g_overlayOpacity")
+                        if pick and bimg is not None:
+                            tl = mapcolour.TileLook(pick, bimg, weather, oimg, op if isinstance(op, list) else None)
+                except Exception:  # noqa: BLE001 - a colour never stops a map
+                    tl = None
+                self._looks[key] = tl
+            return self._looks[key]
+
+        return get
+
+    def _plant(self, path: str, name: str) -> tuple:
+        if path not in self._plants:
+            box = None
+            try:
+                box = mapplants.stsdk_box(self.pk.read(path)) if path in self.pk.files else None
+            except Exception:  # noqa: BLE001
+                box = None
+            stem = path.rsplit("/", 1)[0] + "/" + name + "_spt_a.dds" if path else ""
+            img = None
+            try:
+                img = self._textures().image(stem, 64) if stem else None
+            except Exception:  # noqa: BLE001
+                img = None
+            self._plants[path] = (box, mapplants.kind_colours(img, name))
+        return self._plants[path]
+
+    def plant_box(self, path: str):
+        return self._plant(path, path.rsplit("/", 1)[-1].rsplit(".", 1)[0])[0]
+
+    def plant_colours(self, path: str, name: str):
+        return self._plant(path, name)[1]
+
     def files(self, name: str) -> maplevel.MapFiles:
         def get(f: str) -> bytes | None:
             p = f"spaces/{name}/{f}"
@@ -103,7 +181,7 @@ class Install:
 
         title = self.texts.get(f"IDS_SPACES/{name.upper()}") or name
         return maplevel.MapFiles(name, get("space.settings") or b"", get("terrain.bin") or b"", get("space.bin"),
-                                 get("forest.bin"), get("minimap.png"), title, self.build)
+                                 get("forest.bin"), get("minimap.png"), title, self.build, get("space.ubersettings"))
 
     def sources(self, name: str) -> Callable[[int], maplevel.Source | None]:
         """id -> the placed model's Source: a `.model` path of the asset database, or one of the space's own."""
@@ -136,6 +214,7 @@ class Install:
         return get
 
     def extract(self, name: str, out: Path, *, detail: str = "medium", source: str = "heat3d-wows-replay",
-                log: Callable[[str], None] = lambda _t: None) -> dict:
+                plants: bool = True, log: Callable[[str], None] = lambda _t: None) -> dict:
         return maplevel.build(self.files(name), out, detail=detail, sources=self.sources(name), colour=self.colour,
-                              source=source, log=log)
+                              source=source, look=self.looks(name), plant_box=self.plant_box,
+                              plant_colours=self.plant_colours, plants=plants, log=log)

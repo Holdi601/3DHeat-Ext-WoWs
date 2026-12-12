@@ -34,12 +34,17 @@ def _help(module: str, args: list[str]) -> str:
     return (r.stdout or r.stderr).rstrip().replace("\r\n", "\n")
 
 
-def _verbs(text: str) -> list[str]:
+def _verbs(text: str, module: str) -> list[str]:
+    """The subcommands: argparse's `{a,b}` line, else the CLI's own `VERBS` (subcommands it dispatches itself)."""
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("{") and s.endswith("}"):
             return s[1:-1].split(",")
-    return []
+    sys.path.insert(0, ROOT)
+    try:
+        return list(getattr(importlib.import_module(f"{module}.cli"), "VERBS", {}))
+    except ImportError:
+        return []
 
 
 def cli_page() -> str:
@@ -48,7 +53,7 @@ def cli_page() -> str:
     for shown, module in COMMANDS:
         top = _help(module, ["--help"])
         out += [f"## `{shown}`", "", "```text", top, "```", ""]
-        for v in _verbs(top):
+        for v in _verbs(top, module):
             out += [f"### `{shown} {v}`", "", "```text", _help(module, [v, "--help"]), "```", ""]
     return "\n".join(out)
 

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.0
+
+- Maps in the game's own ground colours: the island tiles' materials (`pbs_tiled/landscape_*`) mix their four
+  ground layers (the `AHArray` texture array, read layer by layer, picked by `g_tilesIndex`) by each tile's
+  weight picture (`blendMap`) over the tile's own colour picture (`ODMap`, taken by each layer's
+  `g_overlayOpacity`), and the weather's snow (`space.ubersettings`: `falloutIntensity`, `falloutAH`) settles
+  on faces that look up. Tiles get these colours per vertex (fading into the sea floor below the sea) and are
+  painted from above into the ground picture; where no tile lies, the land takes the tiles' mean colour and
+  the trees' leaf colour instead of a fixed green. Winter maps are white instead of green.
+- Trees and bushes: every plant of `forest.bin` (its kind table, each tree's size and turn as half floats) as a
+  `plants:<map> <kind>` node with `EXT_mesh_gpu_instancing` (translation, rotation as normalised shorts,
+  scale) over a near shape and a far shape (`extras.lods`), built by the kind's family at the kind's size (the
+  bounding box of its `.stsdk`) in the colours of its leaf texture. Plants under water are left out.
+  `map --no-plants` leaves them out. `.json`: `parts.plants`, `parts.groundColour.tilesPainted`,
+  `paintedShare`, `landColour`.
+- Docs: the command reference documents every subcommand (`catalog`, `models`, `maps`, `map`) with its own
+  `--help`; `heat3d-wows-replay --help` lists them.
+
 ## 0.9.0
 
 - Maps as 3DHeat levels: `heat3d-wows-replay maps` lists the install's maps (battle maps, operations, event maps,

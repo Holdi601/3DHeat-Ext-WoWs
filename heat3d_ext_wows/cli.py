@@ -3,7 +3,8 @@ heat3d-wows-replay <replays or folders> -o <out>
 heat3d-wows-replay catalog [-o catalog.json] [--game <folder>]
 heat3d-wows-replay models [-o <folder>] [--game <folder>] [--only <name> ...] [--no-textures] [--no-permoflages]
 heat3d-wows-replay maps [--json] [--game <folder>]
-heat3d-wows-replay map <map ...|all> [-o <folder>] [--detail low|medium|high] [--force] [--game <folder>]
+heat3d-wows-replay map <map ...|all> [-o <folder>] [--detail low|medium|high] [--force] [--no-plants]
+                       [--game <folder>]
 
 Each World of Warships replay into `<out>/<map>/<match>.parquet`,
 `<match>.match.json` and the sidecar `<match>.messages.parquet` (everything
@@ -25,6 +26,14 @@ from .sidecar import WHAT
 from .table import paths, write, write_sidecar
 
 SUFFIX = ".wowsreplay"
+#: The subcommands beside converting replays, with what each does (shown under `--help`; the docs' command
+#: reference documents each one's own `--help`).
+VERBS = {
+    "catalog": "the ship catalogue from your install: ships, shells, torpedoes, consumables, upgrades",
+    "models": "each ship's 3D model with its armour from your install, as a local model pack",
+    "maps": "list the maps of your install",
+    "map": "maps from your install as 3DHeat levels: islands in the game's colours, rocks, buildings, trees",
+}
 
 
 def find(inputs: list[str]) -> list[Path]:
@@ -93,7 +102,8 @@ def _map_verb(argv: list[str]) -> int:
     verb = argv[0]
     ap = argparse.ArgumentParser(prog=f"heat3d-wows-replay {verb}", description=(
         "the maps of the installed game (battle maps, operations, events)" if verb == "maps" else
-        "each map as a 3DHeat level: terrain with its colours, the sea at height 0, rocks and buildings; "
+        "each map as a 3DHeat level: terrain in the game's ground colours, the sea at height 0, rocks, buildings "
+        "and trees; "
         "<out>/<map>/<map>.glb with <map>.json and the minimap"))
     if verb == "maps":
         ap.add_argument("--json", action="store_true", help="as JSON")
@@ -103,6 +113,8 @@ def _map_verb(argv: list[str]) -> int:
         ap.add_argument("--detail", choices=sorted(maplevel.DETAIL), default="medium",
                         help="terrain triangles, model detail and ground image size (default medium)")
         ap.add_argument("--force", action="store_true", help="extract again what is already written")
+        ap.add_argument("--no-plants", action="store_true",
+                        help="leave the trees and bushes out (the ground still shows their colour)")
     ap.add_argument("--game", help="the World of Warships folder (default: found in the Steam libraries and X:/Games)")
     args = ap.parse_args(argv[1:])
     try:
@@ -137,7 +149,7 @@ def _map_verb(argv: list[str]) -> int:
             continue
         try:
             d = inst.extract(n, out, detail=args.detail, source=f"heat3d-wows-replay {__version__}",
-                             log=lambda t: print(t, file=sys.stderr))
+                             plants=not args.no_plants, log=lambda t: print(t, file=sys.stderr))
             print(f"{n}: {d['trianglesTotal']:,} triangles, {d['glbBytes'] / 1e6:.1f} MB, {d['seconds']:.0f} s -> {glb}")
         except Exception as e:  # noqa: BLE001 - one map that fails does not stop the next
             failed += 1
@@ -171,7 +183,11 @@ def main(argv: list[str] | None = None) -> int:
         update.startup("heat3d_ext_wows")
     except Exception:  # an update check never stops a conversion
         pass
-    ap = argparse.ArgumentParser(prog="heat3d-wows-replay", description="World of Warships replays into 3DHeat tables")
+    ap = argparse.ArgumentParser(
+        prog="heat3d-wows-replay", description="World of Warships replays into 3DHeat tables",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="other commands (heat3d-wows-replay <command> --help for each):\n"
+               + "\n".join(f"  {k:9s} {v}" for k, v in VERBS.items()))
     ap.add_argument("replays", nargs="+", help=f"{SUFFIX} files, or folders searched for them")
     ap.add_argument("-o", "--out", required=True, help="folder to write into (a folder per map inside)")
     ap.add_argument("--force", action="store_true", help="convert again what is already written")

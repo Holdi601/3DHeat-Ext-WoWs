@@ -147,8 +147,9 @@ with its armour plates by thickness for the viewer; both stay on your machine. S
 ## Maps as levels
 
 With the game installed, `heat3d-wows-replay map all` writes every map (battle maps, operations, event
-maps) as a 3DHeat level into `$HEAT3D_LEVELS/wows/<map>/`: the terrain with a ground picture (sea floor by
-depth, beaches, grass, rock, woods), the map's rocks and buildings in their materials' colours, and the sea
+maps) as a 3DHeat level into `$HEAT3D_LEVELS/wows/<map>/`: the islands in the game's own ground colours
+(snow on winter maps, jungle and sand on tropical ones) with the sea floor by depth, the map's rocks and
+buildings, every tree and bush at its place (instanced, a near and a far shape per kind), and the sea
 at height 0, in the replays' own frame, so a match's ships sail on its sea and the viewer loads the level by
 itself. `heat3d-wows-replay maps` lists them; the window's **Maps from the install** and `heat3d-wows
 status` / `extract` do the same. The levels stay on your machine. See [Maps as levels](docs/maps.md).
