@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1
 
 - Maps: the older maps' islands and cliffs (`landscape_detail`, `landscape_multidetail`, `PBS_landscape_detail`
   materials, one `diffuseMap` of their own instead of tile layers) are coloured per vertex from that picture with
