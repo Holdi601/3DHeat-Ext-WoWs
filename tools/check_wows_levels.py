@@ -15,6 +15,8 @@ For every map folder under the tables folder (`<map>/<match>.parquet`, as `heat3
    (the terrain is simplified), under 0.1 % of them on the other side of the shoreline.
 4. The playable square (`bounds.playable` of the level's .json) is where the minimap is: the minimap's land
    (alpha) over that square matches the terrain's land (IoU >= 0.6; maps without land are skipped).
+5. The plants stand on the islands: of every `plants:` node's trees (glb frame), at least 98 % above the sea
+   (y > -0.5) and at least 95 % where the terrain is near the surface (height > -3 at their game x, -z).
 """
 
 from __future__ import annotations
@@ -66,6 +68,24 @@ def glb_terrain(path: Path) -> np.ndarray:
     return np.frombuffer(b, "<f4", a["count"] * 3, base + v["byteOffset"]).reshape(-1, 3)
 
 
+def glb_plants(path: Path) -> np.ndarray:
+    """Every plant's place (glb frame) from the `plants:` nodes' EXT_mesh_gpu_instancing TRANSLATION."""
+    b = path.read_bytes()
+    (n,) = struct.unpack_from("<I", b, 12)
+    g = json.loads(b[20:20 + n])
+    base = 20 + n + 8
+    out = []
+    for node in g.get("nodes", []):
+        ext = (node.get("extensions") or {}).get("EXT_mesh_gpu_instancing")
+        if not node.get("name", "").startswith("plants:") or not ext:
+            continue
+        a = g["accessors"][ext["attributes"]["TRANSLATION"]]
+        v = g["bufferViews"][a["bufferView"]]
+        out.append(np.frombuffer(b, "<f4", a["count"] * 3, base + v["byteOffset"] + a.get("byteOffset", 0))
+                   .reshape(-1, 3))
+    return np.concatenate(out) if out else np.zeros((0, 3), np.float32)
+
+
 def check_map(name: str, tables: Path, levels: Path, pk: gamefiles.Packages) -> list[tuple[str, bool, str]]:
     out: list[tuple[str, bool, str]] = []
     settings = space.read_settings(pk.read(f"spaces/{name}/space.settings"))
@@ -98,6 +118,14 @@ def check_map(name: str, tables: Path, levels: Path, pk: gamefiles.Packages) -> 
         ok = med < 0.05 and p99 < 0.3 and shore < 0.001
         out.append(("level file in the same frame", ok, f"{len(v):,} terrain vertices: height off by median {med:.3f}, "
                     f"p99 {p99:.3f}; {shore * 100:.3f} % on the wrong side of the shore"))
+        p = glb_plants(glb)
+        if len(p):
+            dry = float(np.mean(p[:, 1] > -0.5))
+            shallow = float(np.mean(t.sample(p[:, 0], -p[:, 2]) > -3))
+            out.append(("plants on the islands", dry >= 0.98 and shallow >= 0.95,
+                        f"{len(p):,} plants: {dry * 100:.2f} % above the sea, {shallow * 100:.2f} % over land or shallows"))
+        else:
+            out.append(("plants on the islands", True, "no plants: skipped"))
     else:
         out.append(("level file in the same frame", True, "not extracted: skipped"))
     if doc_path.is_file() and f"spaces/{name}/minimap.png" in pk.files:
