@@ -45,13 +45,17 @@ def test_tasks(tmp_path, monkeypatch):
     game = install(tmp_path / "elsewhere")
     app_spec.save_settings("heat3d-wows", {"games": {"wows": str(game)}})
     levels = tmp_path / "levels"
-    replays, catalog, models = standalone_spec.SPEC.tasks
+    replays, catalog, maps, models = standalone_spec.SPEC.tasks
     src, out = replays.inputs
     assert src.default(levels) == str(game / "replays")
     assert out.default(levels) == str(paths.data_dir() / "matches" / "wows")
     assert replays.argv({"src": "r", "out": "o"}, levels) == ["heat3d-wows-replay", "r", "-o", "o"]
     assert catalog.argv({"out": "c.json"}, levels) == ["heat3d-wows-replay", "catalog", "-o", "c.json", "--game", str(game)]
     assert models.argv({"out": "m"}, levels)[:4] == ["heat3d-wows-replay", "models", "-o", "m"]
+    assert maps.inputs[1].default(levels) == str(levels / "wows")
+    assert maps.argv({"maps": "44_Path_warrior 05_Ring", "out": "L"}, levels) == [
+        "heat3d-wows-replay", "map", "44_Path_warrior", "05_Ring", "-o", "L", "--game", str(game)]
+    assert maps.argv({"maps": " ", "out": "L"}, levels)[:4] == ["heat3d-wows-replay", "map", "all", "-o"]
     for t in standalone_spec.SPEC.tasks:
         assert t.argv({i.key: "x" for i in t.inputs}, levels)[0] in standalone_spec.SPEC.tools
 

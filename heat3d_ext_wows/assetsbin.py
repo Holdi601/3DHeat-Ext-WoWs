@@ -183,11 +183,14 @@ class Assets:
         return self._visuals[path]
 
     def _read_visual(self, path: str, index: int) -> Visual | None:
-        b = self.b
         _m, base, cnt = self.tables[VISUAL_TABLE]
         if index >= cnt:
             return None
-        r = base + VISUAL_SIZE * index
+        return self.read_visual_at(self.b, base + VISUAL_SIZE * index, path)
+
+    def read_visual_at(self, b: bytes, r: int, path: str, geometry: str | None = None) -> Visual | None:
+        """A visual prototype at `r` of `b` (this database, or a map's own `models.bin`, whose names and material
+        paths are this database's); `geometry` names its geometry file where the record's id is not a path here."""
         nn, _, _pnm, _pnn, pni, pmx, ppar = struct.unpack_from("<IIqqqqq", b, r)
         names = [self.name(x) for x in struct.unpack_from(f"<{nn}I", b, r + pni)] if nn else []
         mats = np.frombuffer(b, "<f4", 16 * nn, r + pmx).reshape(nn, 4, 4).astype(np.float64) if nn else np.zeros((0, 4, 4))
@@ -208,4 +211,4 @@ class Assets:
             o = r + pl + 16 * i
             ext, _cs, _p, n, pn = struct.unpack_from("<fBBHq", b, o)
             lods.append((float(ext), [self.name(x) for x in struct.unpack_from(f"<{n}I", b, o + pn)] if n else []))
-        return Visual(path, self.path_of.get(geo, ""), names, parents, mats, sets, lods)
+        return Visual(path, self.path_of.get(geo, "") if geometry is None else geometry, names, parents, mats, sets, lods)

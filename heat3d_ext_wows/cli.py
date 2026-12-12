@@ -2,6 +2,8 @@
 heat3d-wows-replay <replays or folders> -o <out>
 heat3d-wows-replay catalog [-o catalog.json] [--game <folder>]
 heat3d-wows-replay models [-o <folder>] [--game <folder>] [--only <name> ...] [--no-textures] [--no-permoflages]
+heat3d-wows-replay maps [--json] [--game <folder>]
+heat3d-wows-replay map <map ...|all> [-o <folder>] [--detail low|medium|high] [--force] [--game <folder>]
 
 Each World of Warships replay into `<out>/<map>/<match>.parquet`,
 `<match>.match.json` and the sidecar `<match>.messages.parquet` (everything
@@ -84,6 +86,65 @@ def _install_verb(argv: list[str]) -> int:
     return 0 if r["units"] else 1
 
 
+def _map_verb(argv: list[str]) -> int:
+    """`maps`: the install's maps; `map`: each one as a 3DHeat level (`maplevel`)."""
+    from . import gamefiles, mapinstall, maplevel
+
+    verb = argv[0]
+    ap = argparse.ArgumentParser(prog=f"heat3d-wows-replay {verb}", description=(
+        "the maps of the installed game (battle maps, operations, events)" if verb == "maps" else
+        "each map as a 3DHeat level: terrain with its colours, the sea at height 0, rocks and buildings; "
+        "<out>/<map>/<map>.glb with <map>.json and the minimap"))
+    if verb == "maps":
+        ap.add_argument("--json", action="store_true", help="as JSON")
+    else:
+        ap.add_argument("maps", nargs="+", help="space names as replays name them (44_Path_warrior), or all")
+        ap.add_argument("-o", "--out", help="the World of Warships levels folder (default <HEAT3D_LEVELS>/wows)")
+        ap.add_argument("--detail", choices=sorted(maplevel.DETAIL), default="medium",
+                        help="terrain triangles, model detail and ground image size (default medium)")
+        ap.add_argument("--force", action="store_true", help="extract again what is already written")
+    ap.add_argument("--game", help="the World of Warships folder (default: found in the Steam libraries and X:/Games)")
+    args = ap.parse_args(argv[1:])
+    try:
+        game = gamefiles.find_install(args.game)
+    except FileNotFoundError as e:
+        print(f"heat3d-wows-replay: {e}", file=sys.stderr)
+        return 2
+    inst = mapinstall.Install(game)
+    maps = inst.maps()
+    if verb == "maps":
+        if args.json:
+            print(json.dumps({"gameBuild": inst.build, "maps": [m.__dict__ for m in maps]}, indent=1))
+        else:
+            for m in maps:
+                print(f"{m.name:28s} {m.kind:10s} {m.title}")
+            print(f"{len(maps)} maps (build {inst.build})")
+        return 0
+    known = {m.name.lower(): m.name for m in maps}
+    names = [m.name for m in maps] if [n.lower() for n in args.maps] == ["all"] else []
+    for n in args.maps if not names else []:
+        n = n.replace("spaces/", "")
+        if n.lower() not in known:
+            print(f"heat3d-wows-replay: no map {n} in this install (see `heat3d-wows-replay maps`)", file=sys.stderr)
+            return 2
+        names.append(known[n.lower()])
+    out = Path(args.out) if args.out else _levels("wows")
+    failed = 0
+    for n in names:
+        glb = out / n / f"{n}.glb"
+        if glb.is_file() and not args.force:
+            print(f"{n}: already written, {glb}")
+            continue
+        try:
+            d = inst.extract(n, out, detail=args.detail, source=f"heat3d-wows-replay {__version__}",
+                             log=lambda t: print(t, file=sys.stderr))
+            print(f"{n}: {d['trianglesTotal']:,} triangles, {d['glbBytes'] / 1e6:.1f} MB, {d['seconds']:.0f} s -> {glb}")
+        except Exception as e:  # noqa: BLE001 - one map that fails does not stop the next
+            failed += 1
+            print(f"{n}: not extracted: {type(e).__name__}: {e}", file=sys.stderr)
+    return 1 if failed else 0
+
+
 def _catalog_names() -> dict[str, str] | None:
     """shipId -> name from the ship catalogue (`catalog`), when one is under HEAT3D_LEVELS."""
     path = _levels("wows", "catalog.json")
@@ -101,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("catalog", "models"):
         return _install_verb(argv)
+    if argv and argv[0] in ("maps", "map"):
+        return _map_verb(argv)
     # A newer release is offered, and installed only if the user says yes (notified only when nobody can be asked).
     try:
         from . import update

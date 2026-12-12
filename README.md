@@ -39,7 +39,7 @@ what the tool does, which games it is for and how to call it.
 No Python needed: download the file for your system (Windows, Linux (also Steam Deck) and macOS) from the
 [latest release](https://github.com/Holdi601/3DHeat-Ext-WoWs/releases/latest), check it against `SHA256SUMS`, unpack it and start `heat3d-wows`. Its window
 finds your install, converts the battles in its `replays` folder (or any folder you pick),
-writes the ship catalogue and model pack from your install, and asks before it updates itself. `heat3d-wows --help` lists its commands (`heat3d-wows heat3d-wows-replay ...` runs every command below).
+writes every map as a level, the ship catalogue and model pack from your install, and asks before it updates itself. `heat3d-wows --help` lists its commands (`heat3d-wows heat3d-wows-replay ...` runs every command below).
 The 3DHeat app's Extractors panel can install and update it for you. See
 [the install page](https://holdi601.github.io/3DHeat-Ext-WoWs/installing.html).
 
@@ -144,6 +144,15 @@ base-colour textures, normal and metal/gloss maps, in the ship's own permanent
 camouflage where the game gives it one, its base paint as a second look)
 with its armour plates by thickness for the viewer; both stay on your machine. See [Catalogue and models](docs/catalog-models.md).
 
+## Maps as levels
+
+With the game installed, `heat3d-wows-replay map all` writes every map (battle maps, operations, event
+maps) as a 3DHeat level into `$HEAT3D_LEVELS/wows/<map>/`: the terrain with a ground picture (sea floor by
+depth, beaches, grass, rock, woods), the map's rocks and buildings in their materials' colours, and the sea
+at height 0, in the replays' own frame, so a match's ships sail on its sea and the viewer loads the level by
+itself. `heat3d-wows-replay maps` lists them; the window's **Maps from the install** and `heat3d-wows
+status` / `extract` do the same. The levels stay on your machine. See [Maps as levels](docs/maps.md).
+
 ## Output
 
 Loose files only (this converter writes no `.3dheat`; the viewer can pack
@@ -199,7 +208,7 @@ how the viewer reads columns and roles:
 | Watcher | records what games publish while you play | [3DHeat-Watcher](https://github.com/Holdi601/3DHeat-Watcher) | [site](https://holdi601.github.io/3DHeat-Watcher/) |
 | War Thunder replays | `.wrpl` replays and War Thunder levels | [3DHeat-Ext-WarThunder](https://github.com/Holdi601/3DHeat-Ext-WarThunder) | [site](https://holdi601.github.io/3DHeat-Ext-WarThunder/) |
 | World of Tanks replays | `.wotreplay` replays | [3DHeat-Ext-WoT](https://github.com/Holdi601/3DHeat-Ext-WoT) | [site](https://holdi601.github.io/3DHeat-Ext-WoT/) |
-| World of Warships replays | `.wowsreplay` replays | [3DHeat-Ext-WoWs](https://github.com/Holdi601/3DHeat-Ext-WoWs) | [site](https://holdi601.github.io/3DHeat-Ext-WoWs/) |
+| World of Warships replays | `.wowsreplay` replays and maps as 3D levels | [3DHeat-Ext-WoWs](https://github.com/Holdi601/3DHeat-Ext-WoWs) | [site](https://holdi601.github.io/3DHeat-Ext-WoWs/) |
 | Squad demos | Squad server demos | [3DHeat-Ext-Squad](https://github.com/Holdi601/3DHeat-Ext-Squad) | [site](https://holdi601.github.io/3DHeat-Ext-Squad/) |
 | DCS maps | DCS World maps as 3D levels | [3DHeat-Ext-DCS](https://github.com/Holdi601/3DHeat-Ext-DCS) | [site](https://holdi601.github.io/3DHeat-Ext-DCS/) |
 | IL-2 maps | IL-2 Great Battles maps as 3D levels | [3DHeat-Ext-IL2](https://github.com/Holdi601/3DHeat-Ext-IL2) | [site](https://holdi601.github.io/3DHeat-Ext-IL2/) |

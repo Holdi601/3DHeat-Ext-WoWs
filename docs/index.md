@@ -14,7 +14,9 @@ ship sailed, fired and was hit.
 **Why would I use it?** To watch a battle again from above, every ship at
 once; to see heatmaps of where you and others sail, fight and sink over
 hundreds of battles; to see where shells and torpedoes went; or to read a replay with your own scripts, since the
-output is plain Parquet and JSON.
+output is plain Parquet and JSON. With the game installed it also writes
+every map as a 3DHeat level (islands, sea floor, rocks, buildings, the sea),
+on which your replays sail exactly where they did: see [Maps as levels](maps.md).
 
 **Example:** one replay file in, a table and a match document out:
 
@@ -91,7 +93,7 @@ without it. What the converter reads: [Terms and licence](terms.md).
 | Watcher | records what games publish while you play | [3DHeat-Watcher](https://github.com/Holdi601/3DHeat-Watcher) | [site](https://holdi601.github.io/3DHeat-Watcher/) |
 | War Thunder replays | `.wrpl` replays and War Thunder levels | [3DHeat-Ext-WarThunder](https://github.com/Holdi601/3DHeat-Ext-WarThunder) | [site](https://holdi601.github.io/3DHeat-Ext-WarThunder/) |
 | World of Tanks replays | `.wotreplay` replays | [3DHeat-Ext-WoT](https://github.com/Holdi601/3DHeat-Ext-WoT) | [site](https://holdi601.github.io/3DHeat-Ext-WoT/) |
-| World of Warships replays | `.wowsreplay` replays | [3DHeat-Ext-WoWs](https://github.com/Holdi601/3DHeat-Ext-WoWs) | [site](https://holdi601.github.io/3DHeat-Ext-WoWs/) |
+| World of Warships replays | `.wowsreplay` replays and maps as 3D levels | [3DHeat-Ext-WoWs](https://github.com/Holdi601/3DHeat-Ext-WoWs) | [site](https://holdi601.github.io/3DHeat-Ext-WoWs/) |
 | Squad demos | Squad server demos | [3DHeat-Ext-Squad](https://github.com/Holdi601/3DHeat-Ext-Squad) | [site](https://holdi601.github.io/3DHeat-Ext-Squad/) |
 | DCS maps | DCS World maps as 3D levels | [3DHeat-Ext-DCS](https://github.com/Holdi601/3DHeat-Ext-DCS) | [site](https://holdi601.github.io/3DHeat-Ext-DCS/) |
 | IL-2 maps | IL-2 Great Battles maps as 3D levels | [3DHeat-Ext-IL2](https://github.com/Holdi601/3DHeat-Ext-IL2) | [site](https://holdi601.github.io/3DHeat-Ext-IL2/) |

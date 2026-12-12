@@ -3,7 +3,8 @@ The standalone app's description of this tool (app/spec.py): the World of
 Warships install (Steam on any system, the launcher's Games folders, or the
 folder you choose), its `replays` folder, and the conversions as tasks:
 replays into matches, the ship catalogue and the local model pack from the
-install. A replay reader has no maps; its content (kit contract 2026-11-28) is the
+install. Its maps are the install's spaces (battle maps, operations, events), each
+extracted as a 3DHeat level (`maplevel`); its other content (kit contract 2026-11-28) is the
 catalogue (ships, shells, consumables, upgrades) and the model pack, both made
 from the build's package index, so a game update shows them as changed and the
 catalogue's new ships, consumables and upgrades are listed by id. `python -m heat3d_ext_wows.standalone_spec`
@@ -125,6 +126,53 @@ def _extracted_items(out: Path) -> dict[str, list[str]]:
         return {}
 
 
+# ------------------------------------------------------------- maps (each space as a 3DHeat level)
+
+
+def _maps(game: Path) -> list[MapSource]:
+    """Every map of the install (battle maps, operations, events; not the port): its id is the space's folder, as
+    replays name it; its sources the space's own package files."""
+    from . import gamefiles, mapinstall
+
+    pk = gamefiles.Packages(game)
+    texts = gamefiles.messages(pk)
+    pkgs: dict[str, set[str]] = {}
+    for p, f in pk.files.items():
+        if p.startswith("spaces/"):
+            pkgs.setdefault(p.split("/")[1], set()).add(f.package)
+    out = []
+    for m in mapinstall.list_maps(pk, texts):
+        files = [game / "res_packages" / x for x in sorted(pkgs.get(m.name, ())) if x]
+        out.append(MapSource(m.name, m.title, files, note=f"{m.kind} {m.name}"))
+    return out
+
+
+_INSTALL: dict[str, object] = {}
+
+
+def _extract(game: Path, m: MapSource, out: Path, log) -> list[Path]:
+    """One map -> <out>/<map>/<map>.glb, .json and _minimap.png (out is <levels>/wows)."""
+    from . import mapinstall
+
+    key = str(game)
+    if key not in _INSTALL:  # the asset database is read once for every map of a run
+        _INSTALL.clear()
+        _INSTALL[key] = mapinstall.Install(game)
+    inst = _INSTALL[key]
+    doc = inst.extract(m.id, out, source=f"heat3d-wows-replay {__version__}", log=log)  # type: ignore[attr-defined]
+    log(f"{m.id}: {doc['trianglesTotal']:,} triangles, {doc['glbBytes'] / 1e6:.0f} MB, {doc['seconds']:.0f} s")
+    return _map_outputs(out, m.id)
+
+
+def _map_outputs(out: Path, name: str) -> list[Path]:
+    folder = out / name
+    return [p for p in (folder / f"{name}.glb", folder / f"{name}.json", folder / f"{name}_minimap.png") if p.is_file()]
+
+
+def _existing_outputs(out: Path, m: MapSource) -> list[Path]:
+    return _map_outputs(out, m.id)
+
+
 def _hooks(**hooks) -> dict:
     """The contract's GameSpec fields this kit knows (all of them once the kit is synced)."""
     known = getattr(GameSpec, "__dataclass_fields__", {})
@@ -132,7 +180,7 @@ def _hooks(**hooks) -> dict:
 
 
 HOOKS = dict(contents=_contents, extract_content=_extract_content, catalog_items=_catalog_items,
-             extracted_items=_extracted_items)
+             extracted_items=_extracted_items, maps=_maps, extract=_extract, existing_outputs=_existing_outputs)
 
 
 SPEC = Spec(
@@ -142,7 +190,7 @@ SPEC = Spec(
     version=__version__,
     tools={"heat3d-wows-replay": "heat3d_ext_wows.cli:main"},
     default_tool="heat3d-wows-replay",
-    description="World of Warships replays into matches for the 3DHeat viewer",
+    description="World of Warships replays and maps for the 3DHeat viewer",
     module="heat3d_ext_wows.standalone_spec",
     games=[GameSpec(key="wows", label="World of Warships", find=_find, subdir="wows", build=_build,
                     # 0.8.0: ship unit files v3; a pack (or catalogue) of an older version is outdated
@@ -159,6 +207,14 @@ SPEC = Spec(
              [Input("out", "Catalogue file", "text", default=lambda levels: str(levels / "wows" / "catalog.json"))],
              lambda v, levels: _with_game(["heat3d-wows-replay", "catalog", "-o", v["out"]]),
              help="every ship, shell, torpedo, consumable and upgrade with names and numbers, from your install"),
+        Task("maps", "Maps from the install",
+             [Input("maps", "Maps (space names, or all)", "text", default="all",
+                    hint="e.g. 44_Path_warrior 45_Zigzag; all = every map"),
+              Input("out", "Levels folder for World of Warships", "folder",
+                    default=lambda levels: str(levels / "wows"))],
+             lambda v, levels: _with_game(["heat3d-wows-replay", "map", *(v["maps"].split() or ["all"]),
+                                           "-o", v["out"]]),
+             help="each map as a 3DHeat level: islands, sea floor, rocks and buildings; your replays find it by themselves"),
         Task("models", "Ship models from the install",
              [Input("out", "Model pack folder", "folder",
                     default=lambda levels: str(levels / "model-packs" / "wows"))],

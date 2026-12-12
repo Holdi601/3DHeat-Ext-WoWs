@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0
+
+- Maps as 3DHeat levels: `heat3d-wows-replay maps` lists the install's maps (battle maps, operations, event maps,
+  the training ocean; not the port), `heat3d-wows-replay map <map ...|all>` writes each one as
+  `<levels>/wows/<map>/<map>.glb` with `<map>.json` and the game's minimap. Own readers for `space.settings`
+  (bounds), `terrain.bin` (heights: run-length coded, chunked with a three-sample border; every chunk's decoded
+  lowest and highest checked against its header), `space.bin` (placed models), the space's own `models.bin` /
+  `models.geometry` and `forest.bin` (tree positions). The level holds the terrain (simplified where flat), a
+  ground picture made from heights, slopes and trees, the rocks and buildings (one level of detail per model
+  by a triangle budget, each in its material's mean colour) and the sea at height 0, in the replays' frame
+  (glb z = -game z, the tables' `flipZ`). `--detail low|medium|high`.
+- `.json`: terrain, space and playable bounds (the minimap's square: the bounds less two chunks a side), part
+  counts, what was left out (models under water, animals, vehicles, boats).
+- The app: **Maps from the install**, and `status` / `extract` list and write new or changed maps (a map's
+  sources are its space's package files). `plugin.json` declares the `maps` capability.
+- `tools/check_wows_levels.py`: ships of converted replays on water, the frame against shifted and
+  unmirrored ones, the `.glb` terrain against the game's heights, the minimap over the playable square.
+
 ## 0.8.0
 
 - Normal and metal/roughness maps on the finest level (`lod0`) of each ship: the material's `normalMap` as
