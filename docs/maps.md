@@ -34,8 +34,9 @@ operations (`s..`), event maps and the training ocean; the port is left out.
 | `structure:<map> buildings` | buildings, lighthouses, landmarks, wharves |
 | `water:<map>` | the sea at height 0, over the whole map |
 
-Left out: models under water, animals, birds, vehicles, boats and the trees
-themselves (they colour the ground instead). `.json` counts what was written
+Left out: models under water, animals, birds, vehicles, boats, the trees
+themselves (they colour the ground instead) and anything outside the map: the
+horizon scenery and the sky effects (clouds, auroras). `.json` counts what was written
 and left out.
 
 ## Where things are

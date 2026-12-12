@@ -12,7 +12,8 @@ the tables' `flipZ`, so a ship's row lands where it sailed):
 - `structure:<map> buildings`: buildings, lighthouses, landmarks, wharves, as the rocks.
 - `water:<map>`: the sea at height 0 over the whole terrain.
 
-Underwater models, animals, birds, vehicles, boats and the trees themselves are left out (`skip_reason`).
+Underwater models, animals, birds, vehicles, boats and the trees themselves are left out (`skip_reason`), and so is
+the horizon's scenery and sky effects (clouds, auroras) reaching beyond the terrain's square or 300 units up.
 """
 
 from __future__ import annotations
@@ -192,6 +193,20 @@ def placed_mesh(src: Source, matrix: np.ndarray, budget: int, colour: Callable[[
         f = f[:, ::-1]
     v[:, 2] = -v[:, 2]
     return v, f[:, ::-1].copy(), np.concatenate(cs)
+
+
+#: How far a placed model may reach past the terrain's square, and above the sea, and stay in the level.
+REACH = 100.0
+CEILING = 300.0
+
+
+def within(v: np.ndarray, t: space.Terrain) -> bool:
+    """Whether a placed model (glb frame) stays on the map: within REACH of the terrain's square and below CEILING
+    (sky effects - clouds, auroras - and the horizon's scenery do not)."""
+    lo, hi = v.min(0), v.max(0)
+    x0, x1 = t.x0 - REACH, t.x0 + t.size + REACH
+    z0, z1 = -(t.z0 + t.size) - REACH, -t.z0 + REACH
+    return bool(lo[0] >= x0 and hi[0] <= x1 and lo[2] >= z0 and hi[2] <= z1 and hi[1] <= CEILING and lo[1] >= -CEILING)
 
 
 @dataclass
@@ -374,12 +389,18 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
             unknown += 1
             continue
         why = skip_reason(src.path)
+        tx, _ty, tz = inst.matrix[3, :3]
+        if not why and not (terrain.x0 <= tx <= terrain.x0 + terrain.size and terrain.z0 <= tz <= terrain.z0 + terrain.size):
+            why = "outside the map"  # the horizon's scenery (far mountains), beyond the terrain
         if why:
             left_out[why] = left_out.get(why, 0) + 1
             continue
         g = group_of(src.path)
         got = placed_mesh(src, inst.matrix, rock_budget if g == "rocks" else building_budget,
                           colour or (lambda _m: (140, 136, 128)))
+        if got is not None and not within(got[0], terrain):
+            left_out["outside the map"] = left_out.get("outside the map", 0) + 1
+            continue
         if got is not None:
             groups[g].add(*got)
     secs["models"] = round(time.time() - t, 2)

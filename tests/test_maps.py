@@ -228,7 +228,8 @@ def test_level_glb_frame_parts_and_document(tmp_path):
     trees = np.array([[-25, 5, 0], [-30, 4, 2], [50, -3, 50]], np.float32)  # the last is under water
     files = maplevel.MapFiles("99_test", SETTINGS_ATTR, terrain_bin(stored, 2, 7),
                               space_bin([(translate(-25, 9.5, 0), 1), (translate(40, -10, 60), 2),
-                                         (translate(10, 0, 30), 3), (translate(0, 0, 0), 999)]),
+                                         (translate(10, 0, 30), 3), (translate(0, 0, 0), 999), (translate(500, 0, 0), 3),
+                                         (translate(0, 400, 0), 3), (translate(90, 0, 0, 150.0), 3)]),
                               forest_bin(trees), b"\x89PNG fake", "Test Sea", "123")
     srcs = {1: maplevel.Source("content/location/nature/tile/LNT9/LNT9.model", FakeVisual("rock.mfm"), FakeGeometry()),
             2: maplevel.Source("content/location/nature/underwater/U/U.model", FakeVisual("u.mfm"), FakeGeometry()),
@@ -240,7 +241,7 @@ def test_level_glb_frame_parts_and_document(tmp_path):
     assert json.loads((folder / "99_test.json").read_text(encoding="utf-8")) == doc
     assert doc["format"] == "heat3d-wows-level" and doc["gameBuild"] == "123" and doc["title"] == "Test Sea"
     assert doc["parts"]["rocks"]["models"] == 1 and doc["parts"]["buildings"]["models"] == 1
-    assert doc["parts"]["leftOut"] == {"under water": 1} and doc["parts"]["unresolved"] == 1
+    assert doc["parts"]["leftOut"] == {"outside the map": 3, "under water": 1} and doc["parts"]["unresolved"] == 1
     assert doc["parts"]["groundColour"]["trees"] == 2
     assert doc["bounds"]["playable"] == doc["bounds"]["space"] == {"x": [-100.0, 100.0], "z": [-100.0, 100.0]}
 

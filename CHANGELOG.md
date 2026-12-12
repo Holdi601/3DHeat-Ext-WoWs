@@ -12,7 +12,8 @@
   by a triangle budget, each in its material's mean colour) and the sea at height 0, in the replays' frame
   (glb z = -game z, the tables' `flipZ`). `--detail low|medium|high`.
 - `.json`: terrain, space and playable bounds (the minimap's square: the bounds less two chunks a side), part
-  counts, what was left out (models under water, animals, vehicles, boats).
+  counts, what was left out (models under water, animals, vehicles, boats, and models outside the map: horizon
+  scenery and sky effects more than 100 units past the terrain or 300 above or below the sea).
 - The app: **Maps from the install**, and `status` / `extract` list and write new or changed maps (a map's
   sources are its space's package files). `plugin.json` declares the `maps` capability.
 - `tools/check_wows_levels.py`: ships of converted replays on water, the frame against shifted and
