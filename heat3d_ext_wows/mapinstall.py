@@ -51,6 +51,40 @@ def map_sources(game: Path, name: str) -> list[Path]:
     return [game / "res_packages" / p for p in pkgs] + sorted((pk.build / "idx").glob("*.idx"))[:1]
 
 
+def material_look(m, array: Callable[[str], list], image: Callable[[str, int], np.ndarray | None],
+                  weather: mapcolour.Weather) -> mapcolour.TileLook | None:
+    """An island material's colours (`mapcolour.TileLook`), None for any other material. `array(path)` gives a
+    texture array's layers, `image(path, size)` a texture as RGB(A).
+
+    - Island tiles (`pbs_tiled/landscape_*`): four ground layers (`AHArray`, picked by `g_tilesIndex`) mixed by the
+      tile's weight picture (`blendMap`) over its own colour picture (`ODMap`, by `g_overlayOpacity`).
+    - The older maps' islands and cliffs (`landscape_detail`, `landscape_multidetail`, `PBS_landscape_detail`): one
+      colour picture of their own (`diffuseMap`, a detail map tiled over it). They get that picture per vertex and
+      the weather's snow like the tiles; without this a map built only of them (Islands of Ice, Archipelago, ...)
+      had no ground colours at all and a winter map stayed green."""
+    if m is None:
+        return None
+    arr, blend = m.props.get("AHArray"), m.props.get("blendMap")
+    if isinstance(arr, str) and isinstance(blend, str):
+        layers = array(arr)
+        idx = m.props.get("g_tilesIndex")
+        idx = [int(i) for i in idx] if isinstance(idx, list) else list(range(len(layers)))
+        pick = [layers[i] for i in idx if 0 <= i < len(layers)]
+        bimg = image(blend, 256)
+        od = m.props.get("ODMap")
+        oimg = image(od, 256) if isinstance(od, str) else None
+        op = m.props.get("g_overlayOpacity")
+        if pick and bimg is not None:
+            return mapcolour.TileLook(pick, bimg, weather, oimg, op if isinstance(op, list) else None)
+        return None
+    if "landscape" in (m.fx or "").lower() and m.diffuse:
+        img = image(m.diffuse, 256)
+        if img is not None and np.asarray(img).ndim == 3 and np.asarray(img).size:
+            # No layers and no weights: the colour picture itself, then the snow.
+            return mapcolour.TileLook([], np.zeros((1, 1, 4), np.float32), weather, img, None)
+    return None
+
+
 class Install:
     """One install opened once for many maps: the packages, the asset database and the materials' colours."""
 
@@ -133,18 +167,7 @@ class Install:
                 tl = None
                 try:
                     m = self._textures().material(mfm) if mfm else None
-                    arr, blend = (m.props.get("AHArray"), m.props.get("blendMap")) if m is not None else (None, None)
-                    if isinstance(arr, str) and isinstance(blend, str):
-                        layers = self._array(arr)
-                        idx = m.props.get("g_tilesIndex")
-                        idx = [int(i) for i in idx] if isinstance(idx, list) else list(range(len(layers)))
-                        pick = [layers[i] for i in idx if 0 <= i < len(layers)]
-                        bimg = self._textures().image(blend, 256)
-                        od = m.props.get("ODMap")
-                        oimg = self._textures().image(od, 256) if isinstance(od, str) else None
-                        op = m.props.get("g_overlayOpacity")
-                        if pick and bimg is not None:
-                            tl = mapcolour.TileLook(pick, bimg, weather, oimg, op if isinstance(op, list) else None)
+                    tl = material_look(m, self._array, self._textures().image, weather)
                 except Exception:  # noqa: BLE001 - a colour never stops a map
                     tl = None
                 self._looks[key] = tl

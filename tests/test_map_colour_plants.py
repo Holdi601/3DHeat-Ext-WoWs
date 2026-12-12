@@ -121,6 +121,40 @@ def test_tile_look_mixes_layers_overlay_and_snow():
     assert flat[0].tolist() == [255, 255, 255] and cliff[0].tolist() == [40, 160, 40]
 
 
+def test_material_look_older_landscape_materials_use_their_colour_picture():
+    """Regression (0.10.0): the older maps' islands (`landscape_detail` ... with a `diffuseMap`, no `AHArray`) got no
+    look, so a map built only of them (Islands of Ice) painted no tiles and its winter land stayed green."""
+    from heat3d_ext_wows import mapinstall
+    from heat3d_ext_wows.textures import Material
+
+    pic = np.zeros((2, 2, 4), np.uint8)
+    pic[0, :] = (200, 210, 230, 255)
+    pic[1, :] = (90, 90, 80, 255)
+    images = {"island_d.dds": pic}
+    image = lambda p, _s: images.get(p)  # noqa: E731
+    array = lambda _p: []  # noqa: E731
+    uv = np.array([[0.5, 0.25], [0.5, 0.75]], np.float32)
+    for fx in ("shaders/materials/pbs/landscape_detail_sss_material.fx", "shaders/std_effects/PBS_landscape_detail.fx",
+               "shaders/materials/pbs/landscape_multidetail_material.fx"):
+        m = Material("rock/island.mfm", fx, {"diffuseMap": "island_d.dds", "detailMap": "detail.dds"})
+        look = mapinstall.material_look(m, array, image, mapcolour.Weather(0.0))
+        assert look is not None, fx
+        assert look.colour(uv).tolist() == [[200, 210, 230], [90, 90, 80]]
+        snowy = mapinstall.material_look(m, array, image, mapcolour.Weather(1.0, (255, 255, 255)))
+        assert snowy.colour(uv, np.array([1.0, 1.0])).tolist() == [[255, 255, 255]] * 2
+    # not an island material, or no picture: no look (coloured by its mean as before)
+    assert mapinstall.material_look(Material("b.mfm", "shaders/materials/pbs/default.fx",
+                                             {"diffuseMap": "island_d.dds"}), array, image, mapcolour.Weather(0.0)) is None
+    assert mapinstall.material_look(Material("c.mfm", "shaders/materials/pbs/landscape_detail_material.fx",
+                                             {"diffuseMap": "missing.dds"}), array, image, mapcolour.Weather(0.0)) is None
+    # island tiles still mix their layers
+    tile = Material("t.mfm", "shaders/materials/pbs_tiled/landscape_od_material.fx",
+                    {"AHArray": "a.dds", "blendMap": "b.dds", "ODMap": "island_d.dds", "g_tilesIndex": [0]})
+    images["b.dds"] = np.full((1, 1, 4), (255, 0, 0, 0), np.uint8)
+    look = mapinstall.material_look(tile, lambda _p: [plain((10, 20, 30))], image, mapcolour.Weather(0.0))
+    assert look.colour(uv[:1]).tolist() == [[10, 20, 30]]
+
+
 def test_ground_splat_paints_highest_above_the_sea():
     s = mapcolour.GroundSplat(-10, -10, 20, 20)
     # a flat square at y 1 over game x 0..10, z 0..10 (glb z = -game z), red

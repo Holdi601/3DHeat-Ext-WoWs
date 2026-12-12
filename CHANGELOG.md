@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Maps: the older maps' islands and cliffs (`landscape_detail`, `landscape_multidetail`, `PBS_landscape_detail`
+  materials, one `diffuseMap` of their own instead of tile layers) are coloured per vertex from that picture with
+  the weather's snow, and painted into the ground picture like the tiles. In 0.10.0 a map built only of them (about
+  half the maps: Islands of Ice, Archipelago, Ring, ...) painted no tiles, its land took the fixed green, and the
+  winter map Islands of Ice stayed green.
+
 ## 0.10.0
 
 - Maps in the game's own ground colours: the island tiles' materials (`pbs_tiled/landscape_*`) mix their four

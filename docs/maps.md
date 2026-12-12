@@ -45,7 +45,10 @@ auroras). `.json` counts what was written and left out.
 The islands are built of tile models. Each tile's material mixes up to four
 ground layers of the map (snow, rock, moss, sand ...) by the tile's own weight
 picture over the tile's own colour picture, and the map's weather adds snow
-on faces that look up. The level takes these colours from your install:
+on faces that look up. Older maps (Islands of Ice, Archipelago ...) build their
+islands of models with one colour picture of their own (`landscape_detail`
+materials): those take that picture and the weather's snow in the same way.
+The level takes these colours from your install:
 
 - each tile's vertices get the mixed colour at their place (below the sea it
   fades into the sea floor's colour);
