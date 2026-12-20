@@ -133,8 +133,8 @@ def read_glb(path):
     def acc(i):
         a = g["accessors"][i]
         v = g["bufferViews"][a["bufferView"]]
-        dt = {5126: "<f4", 5125: "<u4", 5121: "u1"}[a["componentType"]]
-        k = {"VEC3": 3, "VEC2": 2, "SCALAR": 1}[a["type"]]
+        dt = {5126: "<f4", 5125: "<u4", 5123: "<u2", 5122: "<i2", 5121: "u1"}[a["componentType"]]
+        k = {"VEC4": 4, "VEC3": 3, "VEC2": 2, "SCALAR": 1}[a["type"]]
         return np.frombuffer(b, dt, a["count"] * k, base + v["byteOffset"]).reshape(a["count"], k)
 
     return g, acc
@@ -247,7 +247,9 @@ def test_level_glb_frame_parts_and_document(tmp_path):
 
     g, acc = read_glb(folder / "99_test.glb")
     names = [n["name"] for n in g["nodes"]]
-    assert names == ["ground:99_test", "ground:99_test rocks", "structure:99_test buildings", "water:99_test"]
+    # the ground and the sea as meshes, every placed model an instanced kind of its own (`mapprops`)
+    assert names == ["ground:99_test", "water:99_test", "props:99_test C", "props:99_test LNT9"]
+    assert doc["parts"]["placed models"]["byFamily"] == {"building": 1, "rock": 1}
     assert g["asset"]["extras"]["gameBuild"] == "123" and g["asset"]["extras"]["level"] == "99_test"
     mesh = {m["name"]: m["primitives"][0] for m in g["meshes"]}
 
@@ -267,14 +269,19 @@ def test_level_glb_frame_parts_and_document(tmp_path):
     nw = np.argmin(tv[:, 0] + tv[:, 2])  # west and north = small x, small glb z
     assert uv[nw].tolist() == pytest.approx([0, 0])
 
-    # the house placed at game (10, 0, 30): its top face at glb (10 +- 1, 1, -30 +- 1), in its material's colour
-    hv = acc(mesh["structure:99_test buildings"]["attributes"]["POSITION"])
-    assert hv[:, 0].min() == pytest.approx(9) and hv[:, 0].max() == pytest.approx(11)
-    assert hv[:, 2].min() == pytest.approx(-31) and hv[:, 2].max() == pytest.approx(-29)
-    assert np.allclose(hv[:, 1], 1)
-    hc = acc(mesh["structure:99_test buildings"]["attributes"]["COLOR_0"])
-    assert hc[0].tolist() == [200, 10, 10]
-    hf = acc(mesh["structure:99_test buildings"]["indices"]).reshape(-1, 3)
+    # the house placed at game (10, 0, 30): its shape the top face (+-1, 1, +-1) in its material's colour, placed
+    # at glb (10, 0, -30); its exact rows say the same
+    house = next(n for n in g["nodes"] if n["name"] == "props:99_test C")
+    at = house["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]
+    assert acc(at["TRANSLATION"]).tolist() == [[10, 0, -30]]
+    assert np.allclose(acc(at["SCALE"]), 1) and np.allclose(acc(at["ROTATION"]), [0, 0, 0, 1])
+    rows = np.concatenate([acc(at[f"_ROW{k}"]) for k in range(3)])
+    assert np.allclose(rows, [[1, 0, 0, 10], [0, 1, 0, 0], [0, 0, 1, -30]])
+    prim = g["meshes"][house["mesh"]]["primitives"][0]
+    hv = acc(prim["attributes"]["POSITION"])
+    assert hv[:, 0].min() == pytest.approx(-1) and hv[:, 0].max() == pytest.approx(1) and np.allclose(hv[:, 1], 1)
+    assert acc(prim["attributes"]["COLOR_0"])[0].tolist() == [200, 10, 10]
+    hf = acc(prim["indices"]).reshape(-1, 3)
     hn = np.cross(hv[hf[:, 1]] - hv[hf[:, 0]], hv[hf[:, 2]] - hv[hf[:, 0]])
     assert (hn[:, 1] > 0).all()  # the face that pointed up in the model still points up after the mirror
 

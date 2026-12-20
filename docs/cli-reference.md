@@ -110,8 +110,8 @@ options:
   -o, --out OUT         the World of Warships levels folder (default
                         <HEAT3D_LEVELS>/wows)
   --detail {high,low,medium}
-                        terrain triangles, model detail and ground image size (default
-                        medium)
+                        terrain triangles, the placed models' finest levels and ground
+                        image size (default medium)
   --force               extract again what is already written
   --no-plants           leave the trees and bushes out (the ground still shows their
                         colour)

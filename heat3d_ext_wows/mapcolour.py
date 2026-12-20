@@ -173,6 +173,8 @@ class GroundSplat:
         self.x0, self.z0, self.size, self.side, self.floor = x0, z0, size, side, floor
         self.rgb = np.zeros((side, side, 3), np.float32)
         self.top = np.full((side, side), -np.inf, np.float32)
+        # The tiles' highest surface per pixel, under water too (`sink_terrain`).
+        self.roof = np.full((side, side), -np.inf, np.float32)
 
     def add(self, v: np.ndarray, f: np.ndarray, col: np.ndarray, samples: int = 6_000_000) -> None:
         """A mesh in the glb frame (x, y, -game z) with per-vertex colours: points spread over every triangle (as
@@ -197,7 +199,9 @@ class GroundSplat:
         gx, gz = p[:, 0], -p[:, 2]
         ix = ((gx - self.x0) / self.size * self.side).astype(np.int64)
         iy = ((self.z0 + self.size - gz) / self.size * self.side).astype(np.int64)
-        ok = (ix >= 0) & (ix < self.side) & (iy >= 0) & (iy < self.side) & (p[:, 1] > self.floor)
+        inside = (ix >= 0) & (ix < self.side) & (iy >= 0) & (iy < self.side)
+        np.maximum.at(self.roof, (iy[inside], ix[inside]), p[inside, 1].astype(np.float32))
+        ok = inside & (p[:, 1] > self.floor)
         ix, iy, y, cc = ix[ok], iy[ok], p[ok, 1].astype(np.float32), cc[ok]
         # The highest point per pixel wins: sort by height, the last write of each pixel stays.
         order = np.argsort(y, kind="stable")
@@ -205,6 +209,30 @@ class GroundSplat:
         higher = y >= self.top[iy, ix]
         self.top[iy[higher], ix[higher]] = y[higher]
         self.rgb[iy[higher], ix[higher]] = cc[higher]
+
+    def floor_under(self, xs: np.ndarray, zs: np.ndarray, reach: float) -> np.ndarray:
+        """The lowest tile surface (`roof`) within about `reach` game units of each point (game x, z), the points
+        with no tile that near +inf: a terrain vertex kept below it stays below the tiles over both its triangles.
+        The picture is first gathered into blocks of about half `reach` (each its lowest), then a block's
+        neighbours within `reach` are taken in."""
+        px = self.size / self.side
+        k = max(1, int(reach / px / 2))
+        n = self.side // k * k
+        roof = np.where(np.isfinite(self.roof[:n, :n]), self.roof[:n, :n], np.inf).astype(np.float32)
+        block = roof.reshape(n // k, k, n // k, k).min(axis=(1, 3))
+        r = int(np.ceil(reach / (px * k)))
+        low = block.copy()
+        for d in range(1, r + 1):  # a square minimum, rows then columns
+            np.minimum(low[d:], block[:-d], out=low[d:])
+            np.minimum(low[:-d], block[d:], out=low[:-d])
+        band = low.copy()
+        for d in range(1, r + 1):
+            np.minimum(band[:, d:], low[:, :-d], out=band[:, d:])
+            np.minimum(band[:, :-d], low[:, d:], out=band[:, :-d])
+        m = n // k
+        ix = np.clip(((xs - self.x0) / self.size * self.side / k).astype(np.int64), 0, m - 1)
+        iy = np.clip(((self.z0 + self.size - zs) / self.size * self.side / k).astype(np.int64), 0, m - 1)
+        return band[iy, ix]
 
     @property
     def coverage(self) -> np.ndarray:

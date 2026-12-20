@@ -113,7 +113,7 @@ def _map_verb(argv: list[str]) -> int:
         ap.add_argument("maps", nargs="+", help="space names as replays name them (44_Path_warrior), or all")
         ap.add_argument("-o", "--out", help="the World of Warships levels folder (default <HEAT3D_LEVELS>/wows)")
         ap.add_argument("--detail", choices=sorted(maplevel.DETAIL), default="medium",
-                        help="terrain triangles, model detail and ground image size (default medium)")
+                        help="terrain triangles, the placed models' finest levels and ground image size (default medium)")
         ap.add_argument("--force", action="store_true", help="extract again what is already written")
         ap.add_argument("--no-plants", action="store_true",
                         help="leave the trees and bushes out (the ground still shows their colour)")

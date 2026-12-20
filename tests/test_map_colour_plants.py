@@ -285,11 +285,13 @@ def test_level_has_instanced_plants_and_painted_islands(tmp_path):
     near = g["meshes"][pine["mesh"]]["primitives"][0]
     assert {"POSITION", "NORMAL", "COLOR_0"} <= set(near["attributes"]) and "COLOR_0" in far["attributes"]
     assert g["accessors"][far["indices"]]["count"] < g["accessors"][near["indices"]]["count"]
-    # the island tile carries the snow layer's colour per vertex
-    rocks = g["meshes"][nodes["ground:99_test rocks"]["mesh"]]["primitives"][0]
+    # the island tile, an instanced placed model, carries the snow layer's colour per vertex
+    tile = nodes["props:99_test LNT9"]
+    assert tile["extras"]["family"] == "rock" and "ground:99_test rocks" not in nodes
+    rocks = g["meshes"][tile["mesh"]]["primitives"][0]
     assert acc(rocks["attributes"]["COLOR_0"])[0].tolist() == [240, 240, 250]
     # without plants the level has no plant nodes
     doc2 = maplevel.build(files, tmp_path / "b", sources=srcs.get, plants=False)
     g2, _ = read_glb(tmp_path / "b" / "99_test" / "99_test.glb")
-    assert doc2["parts"]["plants"]["trees"] == 0 and "extensionsUsed" not in g2
+    assert doc2["parts"]["plants"]["trees"] == 0
     assert not any(n["name"].startswith("plants:") for n in g2["nodes"])
