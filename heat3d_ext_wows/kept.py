@@ -14,7 +14,6 @@ Items read in part (`partial`) carry what was read as JSON in the sidecar's
 | health (ship property) | health |
 | shells, torpedoes (avatar methods) | salvoes: params, owner, salvo, items (start, unit direction, speed, aim point, shot number each) |
 | where shells ended (avatar method) | ended: owner, hitType, points, shots |
-| any other call, where the game's definitions name it (`named`) | method or property name, args |
 | chat (avatar method) | sender, channel, line, extra |
 | pickled calls (avatar methods) | value (the pickle as JSON) |
 | sinking (avatar method) | victim, killer, cause |
