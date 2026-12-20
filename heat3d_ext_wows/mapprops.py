@@ -135,9 +135,14 @@ def shape_of(vis: assetsbin.Visual, geo: geometry.Geometry, names: list[str],
     f = f[:, ::-1].copy()
     c = np.concatenate(cs)
     if tiles:
+        from .maplevel import under_water  # (maplevel imports this module)
+
         up = mapcolour.vertex_normals_up(v, f)
         for at, n, tl, uv in tiles:
-            c[at:at + n] = tl.colour(uv, up[at:at + n])
+            # A tile's skirt below the sea fades into the sea floor's colour, as the game's shallows. The shape is
+            # shared by every placement, so its own height stands for the placed one: island tiles stand with
+            # their foot near the sea (median placement height about 0 units), so it is close where it shows.
+            c[at:at + n] = under_water(tl.colour(uv, up[at:at + n]), v[at:at + n, 1])
     return v.astype(np.float32), f, c
 
 

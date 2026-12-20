@@ -123,3 +123,22 @@ def test_splat_floor_under_is_the_lowest_tile_near():
     got = s.floor_under(np.array([5.0, 0.2, 5.0]), np.array([5.0, 9.8, 7.5]), 1.0)
     assert np.isinf(got[1])  # no tile within reach of the corner
     assert 1.0 <= got[0] <= 3.0 and got[2] <= got[0] + 1e-6  # game z 8 (glb -8) is its low side
+
+
+def test_a_tile_skirt_below_the_sea_takes_the_sea_floor_colour():
+    class Look:
+        def colour(self, uv, up):
+            return np.full((len(uv), 3), 30, np.uint8)  # dark moss everywhere
+
+    class G(Geo):
+        def mesh(self, v, i):
+            pos = np.array([[-1, -3, -1], [1, -3, -1], [0, 2, 1]], np.float64)
+            return pos, np.array([[0, 1, 2]], np.int64), None
+
+        def uv(self, v):
+            return np.zeros((3, 2), np.float32)
+
+    vis = Vis([(500.0, ["s1"])])
+    v, _f, c = mapprops.shape_of(vis, G(), ["s1"], lambda m: (1, 2, 3), lambda m: Look())
+    assert v[2, 1] == 2 and c[2].tolist() == [30, 30, 30]  # above the sea: the tile's own colour
+    assert c[0].tolist() == maplevel.sea_colour(np.array([-3.0]))[0].astype(np.uint8).tolist()  # its skirt: sea floor
