@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import struct
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import __version__, gamefiles
 from .replay import COLUMNS, HINTS, read_file
 from .sidecar import WHAT
 from .table import paths, write, write_sidecar
@@ -170,6 +172,34 @@ def _catalog_names() -> dict[str, str] | None:
             if i.get("kind") == "vehicle" and i.get("aliases") and i["aliases"][-1]}
 
 
+def _game_for_replays(given: str | None) -> Path | None:
+    """The install the replays are read with (its entity definitions and parameters), or None without one."""
+    try:
+        return gamefiles.find_install(given)
+    except (FileNotFoundError, OSError):
+        if given:
+            raise
+        return None
+
+
+def _game_data(replay: Path, game: Path | None):
+    """
+    The game's entity definitions for the build `replay` was recorded with (from the install, or kept from an
+    earlier run under HEAT3D_LEVELS/wows/entitydefs, so older replays still read after the game updated), and the
+    game's parameters. Either is None where there is none.
+    """
+    from . import bigworld, entitydefs, params
+
+    try:
+        blocks, _ = bigworld.read_blocks(Path(replay).read_bytes())
+        build = entitydefs.build_of(blocks[0] if blocks and isinstance(blocks[0], dict) else {})
+    except (OSError, ValueError, struct.error):
+        return None, None
+    cache = _levels("wows", "entitydefs") if os.environ.get("HEAT3D_LEVELS") else None
+    defs = entitydefs.for_build(build, game, cache)
+    return defs, params.from_install(game) if game is not None and defs is not None else None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("catalog", "models"):
@@ -194,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ship-names", metavar="JSON", help="a JSON object of shipId -> ship name; replays carry only "
                     "the number for every ship but the recording player's (default: the ship catalogue, `catalog`, "
                     "when it is under HEAT3D_LEVELS)")
+    ap.add_argument("--game", help="the World of Warships folder, for turrets, hits by kind, fires, floods and "
+                    "modules (default: found in the Steam libraries and X:/Games; without it those are left out)")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = ap.parse_args(argv)
     files = find(args.replays)
@@ -201,10 +233,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no {SUFFIX} files in {', '.join(args.replays)}", file=sys.stderr)
         return 2
     names = json.loads(Path(args.ship_names).read_text(encoding="utf-8")) if args.ship_names else _catalog_names()
+    game = _game_for_replays(args.game)
     failed = 0
     for f in files:
         try:
-            m = read_file(f, ship_names={str(k): str(v) for k, v in (names or {}).items()})
+            defs, prm = _game_data(f, game)
+            m = read_file(f, ship_names={str(k): str(v) for k, v in (names or {}).items()}, defs=defs, params=prm)
             data, _doc = paths(args.out, m.map, m.name)
             if data.exists() and not args.force:
                 print(f"{f.name}: already written, {data}")

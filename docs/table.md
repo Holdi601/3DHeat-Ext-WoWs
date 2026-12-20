@@ -5,7 +5,7 @@ nav_order: 5
 
 # The table
 
-One row per sample or event, in `<match>.parquet`: 33 columns
+One row per sample or event, in `<match>.parquet`: 81 columns
 ([Column list](columns.md), generated from the code).
 
 ![The table of a synthetic replay, summarised](assets/img/table.svg)
@@ -40,8 +40,33 @@ One row per sample or event, in `<match>.parquet`: 33 columns
 | `hurt`, `damage` | the victim, the attacker | a hit: `value` the damage, `health` what is left |
 | `shot` | the shooter | one row per shell, at the gun, in the direction it flew |
 | `torpedo` | the shooter | one row per torpedo, where it was launched, in the direction it ran |
-| `impact` | the shooter | where a shell ended (hit, miss into the water, ...); `reason` the hit type number; on a ship (any type but 0 water, 8, 32, 64 land, within 6 units of a ship) `other`/`otherVehicle`/`otherType` the ship and `hitLocalX/Y/Z` the point in its frame (above) |
+| `impact` | the shooter | where a shell, torpedo, bomb or rocket ended (hit, miss into the water, ...); `reason` the hit type number; on a ship (any type but 0 a torpedo's end of run, 32, 34, 64 water, 8, 72 land, within 6 units of a ship) `other`/`otherVehicle`/`otherType` the ship and `hitLocalX/Y/Z` the point in its frame (above) |
 | `chat` | the sender | `text` the line, `reason` the channel (`battle_team`, `battle_common`) |
+
+## With the game's definitions
+
+Where the converter has the game's entity definitions for the replay's build (read from your install, or kept
+from an earlier run) and its parameter table, every call is read by name
+([how it reads](how-it-reads.md)), and the table gets more. All words are game-neutral; the game's own term is
+in a column of its own (`ammoGame`, `damagePartGame`, `reasonGame`).
+
+| `event` | On the row of | What |
+|---|---|---|
+| `shot` | the shooter | as above, with the true launch: `dirX/Y/Z` from the gun's elevation towards the aim point, `value` the muzzle speed (m/s), `toX/Y/Z` the aim point; `weapon` `main_gun`, `secondary_gun`, `torpedo`, `aircraft`, `depth_charge`; `ammoType` `AP`, `HE`, `SAP`, `torpedo`, `bomb`, `rocket`, `depth_charge`; `calibre` mm |
+| `impact` | the shooter | as above, plus `damageKind` (`penetration`, `overpen`, `nopen`, `ricochet`, `explosion`, `torpedo`), `damagePart` (`citadel`, `bow`, `midship`, `stern`), and `value` the damage this one hit did where it is known, `matchedBy` how: `exact` (the game's own per-shell figure, recording player's hits), `time+attacker` (the only hit of that attacker on that ship just before the booking), `group` (several hits booked as one number: `groupDamage`, `groupShells`, `damageGroup`, nothing split), `none` |
+| `hurt`, `damage` | the victim, the attacker | one row per part of a booking: `value`, `damageKind` (as above, or `fire`, `flooding`, `unknown`), `weapon`, `ammoType`, `damagePart`, `matchedBy` (`exact`, `time+attacker`, `group`, `fire`, `flood`, `none`), `healthMax`; a fire or flood tick its `fireId`/`floodId` (`split` 1: one booking for several of the attacker's fires, shared evenly) |
+| `fire_on`, `fire_off`, `flood_on`, `flood_off` | the ship burning or flooding | each fire and flood from the ship's own fire and leak flags: `fireId`/`floodId`, `firePart`/`floodPart` the compartment (fires `bow`, `amidships_fore`, `amidships_aft`, `stern`; floods `fore`, `aft`), `fireLocalX/Y/Z` where on the hull (metres, ship frame; `firePlace` `hit` where the shell that set it struck, `compartment` the compartment's middle), `other` who set it with `weapon`, `ammoType`, `ammoGame`, `calibre`; on `_off`: `reason` `burnt_out`, `repaired` (Damage Control Party), `sunk`, `out_of_sight` (it ended while the ship was out of view), `battle_end`; `value` its damage over its life, `ticks`, `seconds`; `how` `seen` or `out_of_sight` |
+| `module` | the ship | a module's change: `damagePart` (`main_turret`, `secondary_turret`, `engine`, `steering`, `torpedo_tube`, `aa_mount`, `magazine`, ...; `hull_section`), `moduleState` `damaged`, `out`, `repaired`, `destroyed`, `value` its health 0..1, `seconds` the repair time, `gunId` |
+| `aim` | the ship | where it aims: `aimYaw` the world bearing, `value` the distance (world units) |
+| `turret` | the ship | a main-battery turret's turn over time: `gunId`, `turretYaw` (radians from its rest, aft turrets rest at pi), `turretPitch`, `how` `sync` (the game's exact angle), `aim` (turning towards the aim at the turret's speed), `fire` (on target as it fired) |
+| `gunfire` | the ship | `weapon`, `gun` the bits of the guns that fired |
+| `unit_start`, `unit`, `unit_end` | the owner ship | an aircraft squadron or a torpedo as a unit of its own: `unit` its id (`plane:<id>`, `torpedo:<owner>:<n>`), `unitKind` `aircraft` or `torpedo`, `unitType` (`fighter`, `dive_bomber`, `torpedo_bomber`, `skip_bomber`, `scout`, ...); `how` `flight`, `minimap` (x and z only), `launch`, `turn`, `sync`, `server`, `reach`; `value` planes at start or torpedo speed; `unit_end` `reason` `shot_down`, `removed`, `hit`, `water`, `ran_out`, `land` |
+| `plane_lost` | the owner ship | planes shot down: `value` how many, `killer` the ship's entity |
+| `drop` | the owner ship | a bomb, rocket, skip bomb or depth charge where it falls; `reason` the kind, `seconds` its fall, `shotId` |
+| `position` | every ship | also from the minimap (`how` `minimap`: x and z on a 2.44-unit grid, `y` 0) where the client got no position packet |
+| `lost`, `spotted` | the ship | out of sight (no position of either kind for 3 s): `lost` at the last known place, `spotted` where it is seen again; `seconds` the gap |
+| `range` | the ship | each range in metres (`rangeName`: `concealSurface`, `concealAir`, `concealSmokeFiring`, `concealBurning`, `mainBattery`, `mainBatterySpotter`, `secondary`, `torpedo:<ammo>`, `aaNear`, `aaMedium`, `aaFar`, `radar`, `hydro`, `hydroTorpedo`, `subLocator`, `hydrophone`, `fighter`, `smoke`), `inner`, `source`, `applied` (the modifiers), `assumed` (what it rests on that the replay does not say) |
+| `consumable`, `range_on` | the ship | a consumable used: `reason` its kind (the game's `consumableType`), `seconds` it works; a range it switches on for that long |
 
 **Units.** A world unit is not a metre. A battleship at speed covers about 2.4
 of them a second, and a map is about 1,200 across. Placed against the ships'

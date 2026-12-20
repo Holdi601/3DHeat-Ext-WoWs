@@ -26,7 +26,9 @@ replay (a replay stores only their numbers).
 `.glb` per ship: the hull sections with the superstructure, and every module
 the ship carries in its top configuration on its mount point: main and
 secondary turrets (each turret turns about its own pivot, its guns elevate
-about theirs; an after turret is marked as built facing aft), AA mounts,
+about theirs; an after turret is marked as built facing aft; each turret's
+`extras` say its `weapon`, `main_gun` or `secondary_gun`, its `gunId`, the
+game's gun number in the replay's turret rows, and its hard point `hp`), AA mounts,
 directors, finders, radars, torpedo tubes and catapults. Rigging, rails and the
 flag pole are `aerial` (drawn, not counted in the ship's size). Three levels of
 detail: the game's finest whole (`lod0`), the game's next one (`lod1`), and a

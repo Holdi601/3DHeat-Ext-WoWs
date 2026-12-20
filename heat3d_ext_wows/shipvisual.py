@@ -234,6 +234,12 @@ def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model
     turning = [m for m, vis, _at in placed if m.component in TURNING and not m.on and "Rotate_Y" in vis.nodes]
     turning.sort(key=lambda m: (TURNING.index(m.component), _hp_key(m.hp)))
     number = {m.hp: k + 1 for k, m in enumerate(turning)}
+    # The game's gun number (`syncGun`, `shootOnClient` bits): the mount's place among its component's mounts by
+    # hard point number.
+    gun_id: dict[str, int] = {}
+    for comp in TURNING:
+        mounts = sorted((m for m, _v, _a in placed if m.component == comp and not m.on), key=lambda m: _hp_key(m.hp))
+        gun_id.update({m.hp: i for i, m in enumerate(mounts)})
     joints: dict = {}
     for m, vis, at in placed:
         k = number.get(m.hp)
@@ -242,7 +248,9 @@ def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model
         yaw = vis.node("Rotate_Y") @ at
         pitch = vis.node("Rotate_X")
         joints[f"turret.{k}"] = {"joint": "yaw", "pivot": to_figure(yaw[3:4, :3], scale)[0].round(4).tolist(),
-                                 "rest": round(float(np.arctan2(at[2, 0], at[2, 2])), 4)}
+                                 "rest": round(float(np.arctan2(at[2, 0], at[2, 2])), 4),
+                                 "weapon": "main_gun" if m.component == "artillery" else "secondary_gun",
+                                 "gunId": gun_id.get(m.hp), "hp": m.hp}
         if pitch is not None:
             joints[f"gun.{k}"] = {"joint": "pitch", "parent": f"turret.{k}",
                                   "pivot": to_figure((pitch @ at)[3:4, :3], scale)[0].round(4).tolist()}

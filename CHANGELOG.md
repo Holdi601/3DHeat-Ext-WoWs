@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.11.0
+
+- Replays read by name: with the game's entity definitions for the replay's build (read from your install, kept
+  as names and types only under `<levels>/wows/entitydefs/<build>.json`) every call on a ship or on the recording
+  player is decoded by its declared types. Used only where the calls decode and agree with what the shape reader
+  finds; without them the table is as before.
+- Shells: the true launch - direction from the gun's elevation towards the aim point, `value` the muzzle speed
+  in m/s, `toX/Y/Z` the aim point; `weapon`, `ammoType`, `ammoGame`, `calibre`. Before, every shell pointed
+  nearly straight up (the launch angle and speed were read as a direction).
+- Hits: `damageKind`, `damagePart` (citadel, bow, midship, stern), and the damage of each hit where it can be
+  known (`matchedBy`: `exact`, `time+attacker`, `group` with `groupDamage`, `none`); damage rows one per part of a
+  booking (the recording player's shells and the fire tick booked with them apart).
+- Fires and floods per compartment from the ship's own flags (`fire_on`/`fire_off`, `flood_on`/`flood_off`):
+  compartment and place on the hull, who set it with what, its damage over its life and ticks, and why it ended
+  (burnt out, Damage Control Party, sunk, out of sight).
+- Modules (`module`), aim (`aim`), turret turns (`turret`), guns fired (`gunfire`).
+- Aircraft squadrons and torpedoes as units with tracks (`unit_start`, `unit`, `unit_end`, `plane_lost`);
+  bombs, rockets, skip bombs and depth charges (`drop`).
+- Ships on the minimap where the client got no position packet (`position` with `how` minimap), and when a ship
+  drops out of sight and is seen again (`lost`, `spotted`).
+- Ranges per ship from the ship as fitted and the parameter table (`range`), consumables used (`consumable`) and
+  the ranges they switch on (`range_on`); anything the replay does not say is marked in `assumed`.
+- Ship models: each turret's `extras` say its `weapon`, `gunId` and hard point.
+
 ## 0.10.1
 
 - Maps: the older maps' islands and cliffs (`landscape_detail`, `landscape_multidetail`, `PBS_landscape_detail`

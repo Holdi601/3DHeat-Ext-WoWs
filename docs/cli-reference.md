@@ -11,7 +11,8 @@ The other pages explain each command step by step.
 ## `heat3d-wows-replay`
 
 ```text
-usage: heat3d-wows-replay [-h] -o OUT [--force] [--ship-names JSON] [--version]
+usage: heat3d-wows-replay [-h] -o OUT [--force] [--ship-names JSON] [--game GAME]
+                          [--version]
                           replays [replays ...]
 
 World of Warships replays into 3DHeat tables
@@ -26,6 +27,9 @@ options:
   --ship-names JSON  a JSON object of shipId -> ship name; replays carry only the
                      number for every ship but the recording player's (default: the
                      ship catalogue, `catalog`, when it is under HEAT3D_LEVELS)
+  --game GAME        the World of Warships folder, for turrets, hits by kind, fires,
+                     floods and modules (default: found in the Steam libraries and
+                     X:/Games; without it those are left out)
   --version          show program's version number and exit
 
 other commands (heat3d-wows-replay <command> --help for each):

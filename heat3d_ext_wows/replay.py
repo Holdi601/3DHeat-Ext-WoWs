@@ -57,7 +57,12 @@ from typing import Any
 import numpy as np
 
 from . import bigworld as bw
+from . import events as ev
+from . import ranges as rg
+from . import units as un
 from . import kept
+from . import named as nm
+from . import params as pm
 from . import mapside
 from . import sidecar as sc
 from . import stream as st
@@ -107,6 +112,21 @@ COLUMNS = {
 #: turn).
 COLUMNS.update(pitch="f", roll="f")
 HINTS["columns"]["extra"] += ["pitch", "roll"]
+
+#: What the game's own definitions make readable (`named`, `events`, docs/table.md): weapons, ammunition, the kind and
+#: place of each hit and the damage it did, turrets, gun fire, fires, floods and modules. Words are game-neutral.
+NAMED_COLUMNS = {
+    "weapon": "s", "ammoType": "s", "ammoGame": "s", "calibre": "f", "damageKind": "s", "damagePart": "s",
+    "damagePartGame": "s", "matchedBy": "s", "healthMax": "f", "toX": "f", "toY": "f", "toZ": "f", "gun": "i",
+    "gunId": "i", "turretYaw": "f", "turretPitch": "f", "how": "s", "aimYaw": "f", "damageGroup": "l",
+    "groupDamage": "f", "groupShells": "i", "fireId": "l", "floodId": "l", "firePart": "s", "floodPart": "s",
+    "fireLocalX": "f", "fireLocalY": "f", "fireLocalZ": "f", "floodLocalX": "f", "floodLocalY": "f",
+    "floodLocalZ": "f", "moduleState": "s", "seconds": "f", "firePlace": "s", "floodPlace": "s", "ticks": "i",
+    "split": "i", "unit": "s", "unitKind": "s", "unitType": "s", "killer": "l", "shotId": "l", "reasonGame": "s",
+    "rangeName": "s", "inner": "f", "assumed": "s", "source": "s", "applied": "s",
+}  # fmt: skip
+COLUMNS.update(NAMED_COLUMNS)
+HINTS["columns"]["extra"] += list(NAMED_COLUMNS)
 
 #: The side of the map each row's team plays (docs/table.md): 1 or 2 by the spawn rule (`mapside`), 0 for none.
 #: `team` is the recording player's view (ally, enemy); `mapSide` is the map's, the same in every battle.
@@ -209,10 +229,14 @@ def ship_class(index_name: str) -> str:
     return CLASSES.get(head[3:4], "ship") if len(head) >= 4 and head[0] == "P" and head[2] == "S" else "ship"
 
 
-def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = None) -> Match:
+def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = None, defs: Any = None,
+         params: pm.Params | None = None) -> Match:
     """
     A replay's bytes as a match. `name` is used when no match id is found;
     `ship_names` maps a roster `shipId` to a name, where the caller has one.
+    `defs` the game's entity definitions for the replay's build (`entitydefs`),
+    `params` the game's parameters (`params`), where the caller has them: with
+    them the turret, hit, fire, flood and module rows (`events`).
     """
     rep = bw.read_replay(buf, KEY)
     head = rep.header
@@ -317,12 +341,37 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
 
     # Everything else in the stream: damage, health, shells, torpedoes, where shells ended, chat, pickles.
     dec = st.decode(rep.stream, idx, set(by_entity), avatar)
+    named = nm.decode(calls, set(by_entity), avatar, defs) if defs is not None else None
+    if named is not None and nm.agrees(named, dec):
+        for k in ("damage", "health", "salvoes", "ended"):
+            setattr(dec, k, getattr(named.dec, k))
+        dec.found["named"] = named.dec.found["named"]
+    else:
+        if named is not None:
+            dec.found["named"] = {"refused": "the definitions do not fit this replay", **named.dec.found["named"]}
+        named = None
+    ship_id = {e: by_name.get(d["name"], {}).get("shipId") for e, d in by_entity.items()}
+
+    def ship_params(e: int | None) -> pm.Ship | None:
+        sid = ship_id.get(e) if e is not None else None
+        return params.ships.get(int(sid)) if params is not None and sid else None
 
     def where(e: int | None, t: float) -> tuple[float, float, float] | None:
         i = _fresh(tracks.get(e), t) if e is not None else None
         if i is None:
             return None
         tr = tracks[e]
+        return float(tr.x[i]), float(tr.y[i]), float(tr.z[i])
+
+    def near(e: int, t: float) -> tuple[float, float, float] | None:
+        """Where the ship was at `t`, or at its nearest position packet when it was out of sight then."""
+        got = where(e, t)
+        tr = tracks.get(e)
+        if got is not None or tr is None or not len(tr.time):
+            return got
+        i = min(max(int(np.searchsorted(tr.time, t)), 0), len(tr.time) - 1)
+        if i > 0 and abs(float(tr.time[i - 1]) - t) < abs(float(tr.time[i]) - t):
+            i -= 1
         return float(tr.x[i]), float(tr.y[i]), float(tr.z[i])
 
     def label(e: int | None) -> str | None:
@@ -343,27 +392,224 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
         i = int(np.searchsorted(ht, t + 0.2, side="right")) - 1
         return float(hv[i]) if i >= 0 else None
 
-    for t, victim, attacker, dmg in dec.damage:
-        about = dict(value=dmg, health=health_at(victim, t))
-        add("hurt", t, victim, where(victim, t), other=label(attacker), **about)
-        if attacker != victim:
-            add("damage", t, attacker, where(attacker, t), other=label(victim), **about)
+    def ammo(owner: int, pid: int, kind: str) -> dict[str, Any]:
+        """A shell's or torpedo's weapon and ammunition, from the parameters where there are some."""
+        a = params.ammo.get(pid) if params is not None else None
+        sp = ship_params(owner)
+        weapon = (sp.ammo.get(pid) if sp else None) or ("torpedo" if kind == "torpedo" else None)
+        if weapon is None and a is not None:
+            weapon = "aircraft" if a.kind in ("bomb", "rocket") else None
+        if who(owner)["type"] == "aircraft carrier" and weapon in (None, "torpedo") and (sp is None or pid not in sp.ammo):
+            weapon = "aircraft"
+        out: dict[str, Any] = {"weapon": weapon or "unknown"}
+        if a is not None:
+            out.update(ammoType=a.kind, ammoGame=a.game, calibre=a.calibre)
+        elif kind == "torpedo":
+            out["ammoType"] = "torpedo"
+        return out
+
+    shots_by: dict[tuple[int, int], list[tuple[float, dict[str, Any]]]] = {}
     for sv in dec.salvoes:
-        for pos, d in sv.items:
-            speed = math.sqrt(sum(x * x for x in d))
-            dirs = dict(dirX=d[0] / speed, dirY=d[1] / speed, dirZ=d[2] / speed) if speed > 0 else {}
-            add("shot" if sv.kind == "shell" else "torpedo", sv.time, sv.owner, pos, value=speed, shot=sv.salvo,
-                params=sv.params, **dirs)
+        for sh in sv.items:
+            about = ammo(sv.owner, sv.params, sv.kind)
+            if sh.shot_id is not None:
+                shots_by.setdefault((sv.owner, sh.shot_id), []).append((sv.time, about))
+            extra = dict(toX=sh.to[0], toY=sh.to[1], toZ=sh.to[2]) if sh.to else {}
+            add("shot" if sv.kind == "shell" else "torpedo", sv.time, sv.owner, sh.pos, value=sh.speed, shot=sv.salvo,
+                params=sv.params, dirX=sh.dir[0], dirY=sh.dir[1], dirZ=sh.dir[2], **extra, **about)
+
+    if named is not None:
+        # Bombs, rockets and depth charges end as shells do (their numbers in `receiveShotKills`).
+        for t, owner, pid, kind, items, _fall in named.drops:
+            about = {**ammo(owner, pid, "shell"), "weapon": "aircraft" if kind != "depth_charge" else "depth_charge"}
+            for sid, _p in items:
+                shots_by.setdefault((owner, sid), []).append((t, about))
+
+    def shot_of(owner: int, sid: int | None, t: float) -> dict[str, Any]:
+        best = None
+        for st_, about in shots_by.get((owner, sid), []) if sid is not None else []:
+            if st_ <= t + 0.05:
+                best = about
+        return best or {}
+
+    impacts: list[ev.Impact] = []
     for e in dec.ended:
-        for p in e.points:
+        for k, p in enumerate(e.points):
+            sid = e.shots[k] if k < len(e.shots) else None
+            about = shot_of(e.owner, sid, e.time)
+            row: dict[str, Any] = dict(reason=str(e.hit_type), **about)
             struck = ship_struck(e, p, tracks, by_entity)
-            if struck is None:
-                add("impact", e.time, e.owner, p, reason=str(e.hit_type))
+            ship = local = None
+            if struck is not None:
+                ship, local = struck
+                sp = ship_params(ship)
+                row.update(other=label(ship), otherVehicle=who(ship)["vehicle"], otherType=who(ship)["type"],
+                           hitLocalX=local[0], hitLocalY=local[1], hitLocalZ=local[2],
+                           damageKind=ev.hit_kind(e.hit_type, about.get("ammoType"), about.get("ammoGame")),
+                           damagePart="citadel" if e.hit_type == ev.CITADEL else ev.section(
+                               local[0], sp.length if sp else None))
+                if named is not None:
+                    row["matchedBy"] = "none"
+            impacts.append(ev.Impact(row, e.time, e.owner, ship, e.hit_type, about.get("weapon", "unknown"),
+                                     about.get("ammoType"), row.get("damageKind"), local, place=p))
+    burning: list[ev.Burn] = []
+    kinds: list[list[dict[str, Any]]] = [[{"value": d}] for _, _, _, d in dec.damage]
+    uses: list[tuple[float, int, str, float]] = []
+    ranges_of: dict[int, dict[str, rg.Range]] = {}
+    fitted_from_replay = 0
+    creates = rg.vehicle_creates(rep.stream, idx, defs) if named is not None else []
+    if named is not None:
+        # A ship coming (back) into view brings its whole state, its fires and floods with it.
+        for t, e, props in creates:
+            if e in by_entity and isinstance(props.get("burningFlags"), int):
+                named.burning[e].append((t, int(props["burningFlags"])))
+        for v in named.burning.values():
+            v.sort(key=lambda x: x[0])
+    if named is not None and params is not None and params.table:
+        # Each ship as fitted (the entity-create packet), its ranges, and its consumables over the battle.
+        table = rg.Table(params.table)
+        fits: dict[int, rg.Loadout | None] = {}
+        for _t, e, props in creates:
+            if e in by_entity and fits.get(e) is None:
+                fits[e] = rg.loadout(props)
+        fitted_from_replay = sum(v is not None for v in fits.values())
+        fitted = [(rg.fitted_consumables(args[0]), table.kinds_of(fits[e]))
+                  for _t, e, name, args in named.consumables if name == "setConsumables" and fits.get(e) is not None]
+        uses = rg.consumable_uses(named.consumables, rg.consumable_kinds(fitted))
+        for e in by_entity:
+            sid = ship_id.get(e)
+            ranges_of[e] = rg.ship_ranges(table, fits.get(e), int(sid) if sid else None)
+    if named is not None:
+        repairs: dict[int, list[tuple[float, float]]] = {}
+        for t, e, kind, until in uses:
+            if kind == "crashCrew":
+                repairs.setdefault(e, []).append((t, until))
+        # A ship's state (its fires and floods) comes only while it is in this client's view: position packets.
+        def unseen(e: int, t: float) -> bool:
+            times = tracks[e].time if e in tracks else None
+            if times is None or not len(times):
+                return True
+            i = int(np.searchsorted(times, t - 0.05)) - 1
+            return i < 0 or t - float(times[i]) > LOST_SECONDS
+
+        burning = ev.burns(named, ship_params, impacts, repairs, {v: d[0] for v, d in deaths.items()}, unseen)
+        kinds = ev.classify(dec, named, impacts, burning, own_entity, ship_params,
+                            lambda e: who(e)["type"] == "aircraft carrier" if e in by_entity else False)
+        ev.burn_damage(burning, kinds)
+        for parts in kinds:
+            for part in parts:
+                if part.pop("burnIds", None):
+                    part["split"] = 1
+    for i in impacts:
+        add("impact", i.time, i.owner, i.place, **i.row)
+
+    def full(e: int) -> float | None:
+        return named.max_health.get(e) if named is not None else None
+
+    for (t, victim, attacker, dmg), parts in zip(dec.damage, kinds):
+        # One row per part of the booking (the game's one number, or the recording player's own shells and the
+        # fire or flood tick booked with them); `health` after the whole booking.
+        for part in parts:
+            about = dict(health=health_at(victim, t), healthMax=full(victim), **part)
+            add("hurt", t, victim, where(victim, t), other=label(attacker), **about)
+            if attacker != victim:
+                add("damage", t, attacker, where(attacker, t), other=label(victim), **about)
+    events_found: dict[str, Any] = {}
+    if named is not None:
+        last_time = max((float(t.time[-1]) for t in tracks.values() if len(t.time)), default=0.0)
+        for b in burning:
+            word = "flood" if b.flood else "fire"
+            sp = ship_params(b.ship) or pm.Ship()
+            local, place = ev.burn_place(b, sp.length)
+            c = b.cause
+            about = {f"{word}Id": b.id, f"{word}Part": b.compartment, f"{word}Place": place,
+                     **{f"{word}Local{k}": v for k, v in zip("XYZ", local)},
+                     "damagePart": b.compartment, "damagePartGame": f"{word} zone {b.zone + 1}",
+                     "damageKind": "flooding" if b.flood else "fire", "other": label(b.attacker),
+                     "weapon": c.weapon if c else "unknown", "ammoType": c.ammo if c else None,
+                     "ammoGame": c.row.get("ammoGame") if c else None, "calibre": c.row.get("calibre") if c else None}
+            add(f"{word}_on", b.start, b.ship, near(b.ship, b.start), how="seen" if b.start_seen else "out_of_sight",
+                **about)
+            end = b.end if b.end < math.inf else max(last_time, b.start)
+            add(f"{word}_off", end, b.ship, near(b.ship, end), reason=b.ended,
+                how="seen" if b.end_seen and b.ended != "battle_end" else "out_of_sight" if not b.end_seen else "end",
+                value=round(b.damage, 1), ticks=b.ticks, split=0 if b.exact else 1, seconds=round(end - b.start, 2),
+                **about)
+        for mo, what in ev.modules(named):
+            add("module", mo.time, mo.entity, where(mo.entity, mo.time), damagePart=ev.part_of_module(mo.id),
+                damagePartGame=str(mo.id), gunId=mo.id % 1000 if mo.id // 1000 in (1, 2, 9, 12, 15) else None,
+                moduleState=what, value=round(mo.health, 4), seconds=mo.repair if what == "out" else None)
+        for e, aims in named.aims.items():
+            for t, raw in aims:
+                bearing, dist = nm.aim(raw)
+                add("aim", t, e, where(e, t), dirX=math.sin(bearing), dirY=0.0, dirZ=math.cos(bearing),
+                    aimYaw=round(bearing, 4), value=round(dist, 1))
+
+        def heading(e: int, t: float) -> float | None:
+            i = _fresh(tracks.get(e), t)
+            return float(tracks[e].yaw[i]) if i is not None else None
+
+        ship_guns = {e: (ship_params(e).guns.get(pm.MAIN, []) if ship_params(e) else []) for e in by_entity}
+        # Each main-battery salvo: where its shells were aimed, as seen from the ship.
+        fired = []
+        for sv in dec.salvoes:
+            sp = ship_params(sv.owner)
+            if sv.kind != "shell" or not sp or sp.ammo.get(sv.params) != "main_gun" or not sv.items or sv.owner not in tracks:
                 continue
-            ship, local = struck
-            add("impact", e.time, e.owner, p, reason=str(e.hit_type), other=label(ship),
-                otherVehicle=who(ship)["vehicle"], otherType=who(ship)["type"], hitLocalX=local[0], hitLocalY=local[1],
-                hitLocalZ=local[2])
+            i = _fresh(tracks[sv.owner], sv.time)
+            to = sv.items[0].to
+            if i is not None and to is not None:
+                tr = tracks[sv.owner]
+                fired.append((sv.time, sv.owner, math.atan2(to[0] - float(tr.x[i]), to[2] - float(tr.z[i]))))
+        events_found["turret"] = ev.turrets(named, ship_guns, heading,
+                                            lambda t, e, **kw: add("turret", t, e, where(e, t), **kw),
+                                            set(by_entity), fired)
+        events_found["gunfire"] = ev.gunfire(named, lambda t, e, **kw: add("gunfire", t, e, where(e, t), **kw))
+        events_found["fires"] = sum(not b.flood for b in burning)
+        events_found["floods"] = sum(b.flood for b in burning)
+        events_found["burnEnds"] = dict(Counter(f"{'flood' if b.flood else 'fire'}:{b.ended}" for b in burning))
+        events_found["burnsWithCause"] = sum(b.cause is not None for b in burning)
+        events_found["burnsWithDamage"] = sum(b.ticks > 0 for b in burning)
+        events_found["burnsSeen"] = sum(b.start_seen and b.end_seen for b in burning)
+        events_found["burnOtherBits"] = named.counts.get("burnOtherBits", 0)
+
+        def about_ammo(owner: int, pid: int) -> dict[str, Any]:
+            return ammo(owner, pid, "torpedo")
+
+        def reach(pid: int) -> float | None:
+            a = params.ammo.get(pid) if params is not None else None
+            return a.reach if a is not None else None
+
+        events_found["aircraft"] = un.aircraft(named, params.planes if params is not None else {}, add)
+        events_found["torpedoUnits"] = un.torpedoes(dec, named, reach, add, about_ammo)
+        events_found["drops"] = un.drops(named, add, lambda o, pid: ammo(o, pid, "shell"))
+        events_found["minimap"] = _minimap_rows(named, tracks, deaths, add)
+        # Ranges: one row per ship and range when it is first seen; consumables as they are used.
+        first = {e: float(t.time[0]) for e, t in tracks.items() if len(t.time)}
+        for e, rs in ranges_of.items():
+            t0 = first.get(e)
+            if t0 is None:
+                continue
+            for key, r in rs.items():
+                add("range", t0, e, where(e, t0), rangeName=key, value=round(r.metres, 1), inner=r.inner,
+                    seconds=r.seconds, assumed=r.assumed or None, source=r.source, applied=r.applied or None)
+        for t, e, kind, until in uses:
+            add("consumable", t, e, where(e, t), reason=kind, seconds=round(until - t, 2))
+        changes = rg.range_changes(uses, ranges_of)
+        for t, e, key, metres, until in changes:
+            add("range_on", t, e, where(e, t), rangeName=key, value=round(metres, 1), seconds=round(until - t, 2))
+        events_found["ranges"] = {"ships": sum(bool(v) for v in ranges_of.values()), "fittedFromReplay":
+                                  fitted_from_replay, "assumed": sum(bool(r.assumed) for v in ranges_of.values()
+                                                                     for r in v.values()),
+                                  "values": sum(len(v) for v in ranges_of.values()), "consumableUses": len(uses),
+                                  "rangeChanges": len(changes)}
+        links = Counter(k.get("matchedBy") for parts in kinds for k in parts)
+        on_ship = [i for i in impacts if i.ship is not None]
+        events_found["damageLinks"] = {
+            "bookings": len(kinds), "parts": sum(len(p) for p in kinds), **{str(k): v for k, v in sorted(links.items())},
+            "impactsOnShips": len(on_ship),
+            "impactsWithDamage": sum(i.row.get("matchedBy") in ("exact", "time+attacker") for i in on_ship),
+            "impactsInGroups": sum(i.row.get("matchedBy") == "group" for i in on_ship)}
     account = {v.get("id"): str(v.get("name")) for v in roster}
     entity_of_name = {d["name"]: e for e, d in by_entity.items()}
     chat = []
@@ -455,6 +701,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
         "kills": kills,
         "events": dict(sorted(Counter(e for e in m.rows["event"] if e != "position").items())),
         "decoded": dec.found,
+        "named": events_found or None,
         "chat": chat,
         "damageStats": [{"weapon": k[0], "kind": k[1], "count": v[0], "amount": v[1]}
                         for k, v in sorted((st.damage_stats(dec) or {}).items())],
@@ -519,8 +766,46 @@ def map_side(rows: dict[str, list]) -> dict[str, Any]:
             "teams": {k: sorted(v) for k, v in sorted(teams.items())}}
 
 
-#: Hit types of a shell that ended in the water (0), on land or an island (8, 32, 64): every other ended on a ship.
-NOT_A_SHIP = {0, 8, 32, 64}
+#: A ship with neither a position packet nor a minimap entry for this long is out of sight (`lost`).
+LOST_SECONDS = 3.0
+
+
+def _minimap_rows(n: nm.Named, tracks: dict[int, bw.Track], deaths: dict, add: Any) -> dict[str, int]:
+    """
+    The minimap's ship positions where the ship has no position packet within `units.NEAR` seconds (`position`
+    rows with `how` minimap: x and z on the minimap's 2.44-unit grid, y 0), and when each ship drops out of sight
+    and comes back (`lost` at its last known place, `spotted`): no position of either kind for `LOST_SECONDS`.
+    """
+    by: dict[int, list[tuple[float, tuple[float, float, float]]]] = {}
+    for t, e, packed in n.minimap:
+        got = nm.minimap(packed)
+        if got is not None and e in tracks:
+            by.setdefault(e, []).append((t, got))
+    counts = {"positions": 0, "lost": 0, "spotted": 0}
+    for e, tr in tracks.items():
+        end = deaths[e][0] if e in deaths else math.inf
+        seen = [(float(t), (float(x), float(y), float(z))) for t, x, y, z in zip(tr.time, tr.x, tr.y, tr.z)]
+        for t, (x, z, yaw) in by.get(e, ()):
+            if t > end:
+                continue
+            i = int(np.searchsorted(tr.time, t))
+            near = min((abs(float(tr.time[j]) - t) for j in (i - 1, i) if 0 <= j < len(tr.time)), default=math.inf)
+            if near > un.NEAR:
+                add("position", t, e, (x, 0.0, z), how="minimap", dirX=math.sin(yaw), dirY=0.0, dirZ=math.cos(yaw))
+                seen.append((t, (x, 0.0, z)))
+                counts["positions"] += 1
+        seen.sort(key=lambda s: s[0])
+        for (t0, p0), (t1, p1) in zip(seen, seen[1:]):
+            if t1 - t0 > LOST_SECONDS and t0 < end:
+                add("lost", t0, e, p0, seconds=round(t1 - t0, 2))
+                add("spotted", t1, e, p1, seconds=round(t1 - t0, 2))
+                counts["lost"] += 1
+                counts["spotted"] += 1
+    return counts
+
+
+#: Hit types of what ended off any ship (`events.OFF_SHIP`): every other ended on a ship.
+NOT_A_SHIP = set(ev.OFF_SHIP)
 #: How far from a ship's track point (world units) a shell's end still counts as on it: half a long ship and some.
 SHIP_REACH = 6.0
 #: Metres in a world unit, for a point on a ship (see the module's note on units).
@@ -572,6 +857,7 @@ def _bt(t: float, start: float | None) -> float | None:
     return float(t) - start if start is not None else None
 
 
-def read_file(path: str | Path, ship_names: dict[str, str] | None = None) -> Match:
+def read_file(path: str | Path, ship_names: dict[str, str] | None = None, defs: Any = None,
+              params: pm.Params | None = None) -> Match:
     p = Path(path)
-    return read(p.read_bytes(), name=p.stem, ship_names=ship_names)
+    return read(p.read_bytes(), name=p.stem, ship_names=ship_names, defs=defs, params=params)

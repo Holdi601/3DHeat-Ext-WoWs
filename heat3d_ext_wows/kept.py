@@ -12,8 +12,9 @@ Items read in part (`partial`) carry what was read as JSON in the sidecar's
 | position, own ship's position (in the table) | none: x, y, z, yaw, pitch, roll are the table's row |
 | damage (ship method) | hits: [attacker, damage] each |
 | health (ship property) | health |
-| shells, torpedoes (avatar methods) | salvoes: params, owner, salvo, items ([start, direction] each) |
-| where shells ended (avatar method) | ended: owner, hitType, points |
+| shells, torpedoes (avatar methods) | salvoes: params, owner, salvo, items (start, unit direction, speed, aim point, shot number each) |
+| where shells ended (avatar method) | ended: owner, hitType, points, shots |
+| any other call, where the game's definitions name it (`named`) | method or property name, args |
 | chat (avatar method) | sender, channel, line, extra |
 | pickled calls (avatar methods) | value (the pickle as JSON) |
 | sinking (avatar method) | victim, killer, cause |
@@ -36,6 +37,10 @@ from . import stream as st
 
 def _group(calls: list[bw.Call], kind: int, method: int, entities: set[int]) -> list[bw.Call]:
     return [c for c in calls if c.type == kind and c.method == method and c.entity in entities]
+
+
+def _shell(s: st.Shell) -> dict[str, Any]:
+    return {"start": s.pos, "dir": s.dir, "speed": s.speed, "to": s.to, "shot": s.shot_id}
 
 
 def _safe(read):
@@ -90,13 +95,13 @@ def ledger(rep: bw.Replay, idx: np.ndarray, calls: list[bw.Call], dec: st.Decode
         if kind in found:
             f = found[kind]
             mark(_group(calls, st.METHOD, f["method"], me), "shells" if kind == "shell" else "torpedoes",
-                 lambda a, head=head, size=f["size"]: {"salvoes": [
-                     {"params": p, "owner": o, "salvo": s, "items": items}
-                     for p, o, s, items in st._salvoes(a, head, size, ships) or []]})
+                 lambda a, head=head, size=f["size"], kind=kind: {"salvoes": [
+                     {"params": p, "owner": o, "salvo": s, "items": [_shell(i) for i in items]}
+                     for p, o, s, items in st._salvoes(a, head, size, ships, kind) or []]})
     if "ended" in found:
         f = found["ended"]
         mark(_group(calls, st.METHOD, f["method"], me), "shells ended",
-             lambda a: {"ended": [{"owner": e.owner, "hitType": e.hit_type, "points": e.points}
+             lambda a: {"ended": [{"owner": e.owner, "hitType": e.hit_type, "points": e.points, "shots": e.shots}
                                   for e in st._parse_ended(a, f["size"], ships, f["flagged"]) or []]})
     if "chat" in found:
         def chat(a: bytes) -> dict[str, Any]:

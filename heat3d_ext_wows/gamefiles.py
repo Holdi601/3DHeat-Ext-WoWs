@@ -79,9 +79,13 @@ def find_install(given: str | None = None) -> Path:
 class Packages:
     """Every file the install's package index lists, by path."""
 
-    def __init__(self, game: Path):
+    def __init__(self, game: Path, build: str | None = None):
+        """The newest build's index, or that of `build` (a folder name under `bin`) where the install has it."""
         self.game = game
-        self.build = builds(game)[0]
+        found = builds(game)
+        self.build = next((b for b in found if b.name == build), None) if build else found[0]
+        if self.build is None:
+            raise FileNotFoundError(f"build {build} is not in {game / 'bin'}")
         self.files: dict[str, PackedFile] = {}
         for idx in sorted((self.build / "idx").glob("*.idx")):
             self._read_idx(idx)

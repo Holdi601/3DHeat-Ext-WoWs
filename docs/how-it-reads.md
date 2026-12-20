@@ -65,14 +65,51 @@ Everything that is not a table row is in [the match document](match-document.md)
 **What the client was told** is complete for its own team and partial for
 enemies: their shots, hits and health are there while in range.
 
+## Read by name
+
+With the game's entity definitions for the replay's build (`scripts/entity_defs` and `scripts/entities.xml`
+in your install, read in place; only the methods' and properties' names and types are kept, under
+`<levels>/wows/entitydefs/<build>.json`), every call on a ship or on the recording player is decoded by its
+declared types ([`entitydefs.py`](https://github.com/Holdi601/3DHeat-Ext-WoWs/blob/main/heat3d_ext_wows/entitydefs.py),
+[`named.py`](https://github.com/Holdi601/3DHeat-Ext-WoWs/blob/main/heat3d_ext_wows/named.py)). The engine
+numbers an entity's methods by their place: the interfaces' first, sorted by the size of their arguments, those
+of no fixed size last (a longer length header after a shorter one). The definitions are used only where nearly
+every call decodes and the damage, shells and shell ends agree with what the shapes find.
+
+- **Shells:** each one's gun position, launch angle, muzzle speed (m/s), aim point and number. Older converters
+  read the launch angle and speed as a direction, which pointed every shell nearly straight up.
+- **Hits:** where each shell, torpedo, bomb or rocket ended and the hit type (96 penetration, 97 ricochet,
+  98 citadel, 99 a hit that exploded or shattered, 100 overpenetration; 0 a torpedo's end of run, 32, 34, 64
+  water). The recording player's own hits come with the game's damage per shell (`receiveShellInfo`).
+- **Damage bookings** (`receiveDamagesOnShip`) are per attacker and moment: one number for a salvo's shells
+  struck together, with that attacker's fire or flood tick of the same moment. The recording player's are split
+  exactly; others are matched to the one hit they can be, or kept as a group, never split.
+- **Fires and floods:** the ship's fire and leak flags (`burningFlags`: a bit per fire compartment, then per
+  flood compartment), also in the state a ship brings when it comes into view; the Damage Control Party's use
+  (`onConsumableUsed`) tells a repaired fire from a burnt-out one.
+- **Modules** (`receiveHitLocationStateChange`): each module's health, state and repair time.
+- **Aim and turrets:** each ship's aim bearing and distance (`targetLocalPos`), the guns' exact angles now and
+  then (`syncGun`), which guns fired (`shootOnClient`, `shootATBAGuns`); turrets turn towards the aim at their
+  rotation speed from the parameter table.
+- **Aircraft:** squadrons with their waypoints, minimap positions, planes shot down and by whom.
+- **Torpedoes:** launch, turns (homing) and corrections, and where they ended.
+- **Bombs, rockets, skip bombs, depth charges:** where each falls.
+- **The minimap:** every ship the team sees, about twice a second (11 bits a coordinate across 5,000 units,
+  the heading in 256ths of a turn) - ships the client gets no position packets for, too.
+- **Ranges:** the ship as fitted (`shipConfig`, the commander's skills, in the state a ship brings when it comes
+  into view) and the parameter table give each range; see [`ranges.py`](https://github.com/Holdi601/3DHeat-Ext-WoWs/blob/main/heat3d_ext_wows/ranges.py).
+
+**Motion.** Position packets come as often as the server sends them: several times a second for ships near the
+recording player, once a second or less for distant ones, nothing while a ship is out of view. The table keeps
+every packet as it came; a viewer interpolates between them. Pitch is 0 but for a sinking ship; roll is the heel
+in a turn (up to about 4 degrees), not waves.
+
 **Not read:**
 
-- Aircraft and their squadrons (the calls that carry them were not taken
-  apart), the minimap's vision updates (packed), spotting, ribbons, fires and
-  floods as events of their own (their damage is in the hits), consumables,
-  capture points and team scores (properties of entities without a
-  definition, not told apart by shape), the rest of a ship's properties
-  (aim, rudder, speed setting...).
+- Ribbons, capture points and team scores (properties of entities without a definition), smoke screens (their
+  own entities), the rest of a ship's properties (rudder, speed setting...).
+- Two rare methods whose arguments a converter in the game streams (the guns' rotation sync, a submarine's
+  pinger), counted in the match document's `decoded.named.undecoded`.
 - The player records' and damage statistics' key numbers as names: the game
   numbers them, and the numbers change; they are kept as numbers.
 - A shell's extra data where it struck (15.x) and the bytes after a shell's

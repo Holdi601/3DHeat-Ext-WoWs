@@ -28,6 +28,7 @@ the numbers found go into the match summary (`decoded`). What is read:
 
 from __future__ import annotations
 
+import math
 import struct
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -41,14 +42,26 @@ PROPERTY, METHOD = 7, 8
 
 
 @dataclass
+class Shell:
+    """One shell or torpedo as it left: where, which way (a unit vector), how fast, and where it was aimed."""
+
+    pos: tuple[float, float, float]
+    dir: tuple[float, float, float]
+    speed: float
+    #: The shell's aim point (world), where the call has one (newer clients); a torpedo has none.
+    to: tuple[float, float, float] | None = None
+    #: The shell's number within its shooter (the same number where it ends), where read.
+    shot_id: int | None = None
+
+
+@dataclass
 class Salvo:
     time: float
     kind: str  # "shell" or "torpedo"
     params: int
     owner: int
     salvo: int
-    #: Each shell or torpedo: its start and direction (the direction's length is the speed, in world units).
-    items: list[tuple[tuple[float, float, float], tuple[float, float, float]]]
+    items: list[Shell]
 
 
 @dataclass
@@ -57,6 +70,44 @@ class Ended:
     owner: int
     hit_type: int
     points: list[tuple[float, float, float]]
+    #: Each point's shell number (the `Shell.shot_id` it ended), where read.
+    shots: list[int | None] = field(default_factory=list)
+
+
+def unit(v: tuple[float, float, float]) -> tuple[tuple[float, float, float], float]:
+    n = math.sqrt(sum(x * x for x in v))
+    return ((v[0] / n, v[1] / n, v[2] / n) if n > 0 else (0.0, 0.0, 0.0)), n
+
+
+def launched(pos: tuple[float, float, float], pitch: float, to: tuple[float, float, float]) -> tuple[float, float, float]:
+    """The direction a shell leaves its gun: towards its aim point over the water, raised by its launch angle."""
+    (hx, _, hz), n = unit((to[0] - pos[0], 0.0, to[2] - pos[2]))
+    if n == 0:
+        return (0.0, 1.0, 0.0)
+    c = math.cos(pitch)
+    return (hx * c, math.sin(pitch), hz * c)
+
+
+def shell_item(raw: bytes, kind: str) -> Shell | None:
+    """
+    One shell's or torpedo's record by its layout. Shells of newer clients: start, launch angle (rad, up), speed
+    (m/s), aim point, shot number (uint16), ...; older ones and torpedoes: start, velocity (world units), number.
+    """
+    pos = bw.vec3(raw, 0)
+    if pos is None:
+        return None
+    if kind == "shell" and len(raw) >= 34:
+        pitch, speed = struct.unpack_from("<2f", raw, 12)
+        to = bw.vec3(raw, 20)
+        if to is not None and 50.0 < speed < 3000.0 and -0.6 < pitch < 1.6:
+            (sid,) = struct.unpack_from("<H", raw, 32)
+            return Shell(pos, launched(pos, pitch, to), float(speed), to, sid)
+    d = struct.unpack_from("<3f", raw, 12)
+    if not all(np.isfinite(d)):
+        return None
+    direction, speed = unit(tuple(float(x) for x in d))
+    sid = struct.unpack_from("<H", raw, 24)[0] if len(raw) >= 26 else None
+    return Shell(pos, direction, speed, None, sid)
 
 
 @dataclass
@@ -141,7 +192,7 @@ def _health(groups: dict, dec: Decoded) -> None:
     dec.health = {e: (np.array([t for t, _ in v]), np.array([x for _, x in v])) for e, v in per.items()}
 
 
-def _salvoes(buf: bytes, head: int, size: int, ships: set[int]) -> list[tuple[int, int, int, list]] | None:
+def _salvoes(buf: bytes, head: int, size: int, ships: set[int], kind: str = "shell") -> list[tuple[int, int, int, list]] | None:
     """`buf` as an array of salvoes with a header of `head` bytes and items of `size`; None if it is not."""
     try:
         n, at, out = buf[0], 1, []
@@ -152,10 +203,12 @@ def _salvoes(buf: bytes, head: int, size: int, ships: set[int]) -> list[tuple[in
             at += 1
             items = []
             for _ in range(k):
-                pos, d = bw.vec3(buf, at), struct.unpack_from("<3f", buf, at + 12)
-                if pos is None or not all(np.isfinite(d)):
+                if at + size > len(buf):
                     return None
-                items.append((pos, tuple(float(x) for x in d)))
+                item = shell_item(buf[at:at + size], kind)
+                if item is None:
+                    return None
+                items.append(item)
                 at += size
             if owner not in ships:
                 return None
@@ -174,7 +227,7 @@ def _shots(groups: dict, ships: set[int], dec: Decoded) -> None:
                 continue
             sample = cs[:: max(1, len(cs) // 50)]
             for size in range(26, 64):
-                if sum(_salvoes(c.args, head, size, ships) is not None for c in sample) >= 0.9 * len(sample):
+                if sum(_salvoes(c.args, head, size, ships, kind_name) is not None for c in sample) >= 0.9 * len(sample):
                     if best is None or len(cs) > len(groups[(METHOD, best[0])]):
                         best = (m, size)
                     break
@@ -184,7 +237,7 @@ def _shots(groups: dict, ships: set[int], dec: Decoded) -> None:
         head = 12 if kind_name == "shell" else 16
         dec.found[kind_name] = {"method": m, "size": size}
         for c in groups[(METHOD, m)]:
-            for params, owner, salvo, items in _salvoes(c.args, head, size, ships) or []:
+            for params, owner, salvo, items in _salvoes(c.args, head, size, ships, kind_name) or []:
                 dec.salvoes.append(Salvo(c.time, kind_name, params, owner, salvo, items))
     dec.salvoes.sort(key=lambda s: s.time)
 
@@ -201,12 +254,13 @@ def _parse_ended(buf: bytes, size: int, ships: set[int], flagged: bool = False) 
             (owner,) = struct.unpack_from("<I", buf, at)
             hit, k = buf[at + 4], buf[at + 5]
             at += 6
-            pts = []
+            pts, sids = [], []
             for _ in range(k):
                 p = bw.vec3(buf, at)
                 if p is None:
                     return None
                 pts.append(p)
+                sids.append(struct.unpack_from("<H", buf, at + 12)[0] if size >= 14 else None)
                 at += size
                 if flagged:
                     if buf[at - 1] not in (0, 1):
@@ -214,7 +268,7 @@ def _parse_ended(buf: bytes, size: int, ships: set[int], flagged: bool = False) 
                     at += FLAGGED_EXTRA if buf[at - 1] else 0
             if owner not in ships or not k:
                 return None
-            out.append(Ended(0.0, owner, hit, pts))
+            out.append(Ended(0.0, owner, hit, pts, sids))
         return out if at == len(buf) and n else None
     except (struct.error, IndexError):
         return None

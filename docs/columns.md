@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **33 columns**:
+What each column means is on [The table](table.md). The table has **81 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -41,5 +41,53 @@ What each column means is on [The table](table.md). The table has **33 columns**
 | 29 | `hitLocalZ` | decimal |
 | 30 | `pitch` | decimal |
 | 31 | `roll` | decimal |
-| 32 | `mapSide` | whole number |
-| 33 | `mapSideFrom` | text |
+| 32 | `weapon` | text |
+| 33 | `ammoType` | text |
+| 34 | `ammoGame` | text |
+| 35 | `calibre` | decimal |
+| 36 | `damageKind` | text |
+| 37 | `damagePart` | text |
+| 38 | `damagePartGame` | text |
+| 39 | `matchedBy` | text |
+| 40 | `healthMax` | decimal |
+| 41 | `toX` | decimal |
+| 42 | `toY` | decimal |
+| 43 | `toZ` | decimal |
+| 44 | `gun` | whole number |
+| 45 | `gunId` | whole number |
+| 46 | `turretYaw` | decimal |
+| 47 | `turretPitch` | decimal |
+| 48 | `how` | text |
+| 49 | `aimYaw` | decimal |
+| 50 | `damageGroup` | whole number |
+| 51 | `groupDamage` | decimal |
+| 52 | `groupShells` | whole number |
+| 53 | `fireId` | whole number |
+| 54 | `floodId` | whole number |
+| 55 | `firePart` | text |
+| 56 | `floodPart` | text |
+| 57 | `fireLocalX` | decimal |
+| 58 | `fireLocalY` | decimal |
+| 59 | `fireLocalZ` | decimal |
+| 60 | `floodLocalX` | decimal |
+| 61 | `floodLocalY` | decimal |
+| 62 | `floodLocalZ` | decimal |
+| 63 | `moduleState` | text |
+| 64 | `seconds` | decimal |
+| 65 | `firePlace` | text |
+| 66 | `floodPlace` | text |
+| 67 | `ticks` | whole number |
+| 68 | `split` | whole number |
+| 69 | `unit` | text |
+| 70 | `unitKind` | text |
+| 71 | `unitType` | text |
+| 72 | `killer` | whole number |
+| 73 | `shotId` | whole number |
+| 74 | `reasonGame` | text |
+| 75 | `rangeName` | text |
+| 76 | `inner` | decimal |
+| 77 | `assumed` | text |
+| 78 | `source` | text |
+| 79 | `applied` | text |
+| 80 | `mapSide` | whole number |
+| 81 | `mapSideFrom` | text |
