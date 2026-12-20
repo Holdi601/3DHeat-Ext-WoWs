@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+
+- `models` works again: 0.11.0 stopped on the first ship (a local name hid the mount reader). A test now checks
+  that no function's local name hides a module function it calls.
+
 ## 0.11.0
 
 - Replays read by name: with the game's entity definitions for the replay's build (read from your install, kept

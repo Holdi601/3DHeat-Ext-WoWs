@@ -238,8 +238,8 @@ def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model
     # hard point number.
     gun_id: dict[str, int] = {}
     for comp in TURNING:
-        mounts = sorted((m for m, _v, _a in placed if m.component == comp and not m.on), key=lambda m: _hp_key(m.hp))
-        gun_id.update({m.hp: i for i, m in enumerate(mounts)})
+        own = sorted((m for m, _v, _a in placed if m.component == comp and not m.on), key=lambda m: _hp_key(m.hp))
+        gun_id.update({m.hp: i for i, m in enumerate(own)})
     joints: dict = {}
     for m, vis, at in placed:
         k = number.get(m.hp)
