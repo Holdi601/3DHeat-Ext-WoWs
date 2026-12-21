@@ -12,6 +12,7 @@ import struct
 
 import pyarrow.parquet as pq
 import pytest
+from pathlib import Path
 
 from heat3d_ext_wows import bigworld as bw
 from heat3d_ext_wows.cli import main
@@ -42,6 +43,12 @@ class _Camouflage:
 
     def __init__(self, scheme: int) -> None:
         self.scheme = scheme
+
+
+def stored(out, end: str):
+    """The one file under `out` whose name ends so, whatever its match is called."""
+    (path,) = Path(out).rglob(f"*{end}")
+    return path
 
 
 def records(name_key: int = 26, entity_key: int = 35) -> bytes:
@@ -157,10 +164,10 @@ def test_the_command_writes_the_table_and_summary(tmp_path):
     (tmp_path / "a.wowsreplay").write_bytes(replay())
     out = tmp_path / "out"
     assert main([str(tmp_path), "-o", str(out)]) == 0
-    t = pq.read_table(out / "99_testmap" / f"{ARENA}.parquet")
+    t = pq.read_table(stored(out, f"{ARENA}.parquet"))
     hints = json.loads(t.schema.metadata[b"heat3d"])
     assert hints["kind"] == "wows-replay" and hints["entity"]["size"] == 12
-    doc = json.loads((out / "99_testmap" / f"{ARENA}.match.json").read_text(encoding="utf-8"))
+    doc = json.loads((stored(out, f"{ARENA}.match.json")).read_text(encoding="utf-8"))
     assert doc["format"] == "heat3d-wows-match" and doc["player"] == "me"
 
 
@@ -168,13 +175,13 @@ def test_every_row_says_its_map_side_by_where_its_team_spawned(tmp_path):
     (tmp_path / "a.wowsreplay").write_bytes(replay())
     out = tmp_path / "out"
     assert main([str(tmp_path), "-o", str(out)]) == 0
-    t = pq.read_table(out / "99_testmap" / f"{ARENA}.parquet")
+    t = pq.read_table(stored(out, f"{ARENA}.parquet"))
     assert t.schema.field("mapSide").type == "int8"
     assert {"mapSide", "mapSideFrom"} <= set(json.loads(t.schema.metadata[b"heat3d"])["columns"]["extra"])
     # The allies start in the south (z 0 and -200: BigWorld's z is north), the enemy at z 300: side 1 the allies.
     for row in t.select(["team", "mapSide", "mapSideFrom"]).to_pylist():
         assert (row["mapSide"], row["mapSideFrom"]) == ({"ally": 1, "enemy": 2}[row["team"]], "spawn")
-    doc = json.loads((out / "99_testmap" / f"{ARENA}.match.json").read_text(encoding="utf-8"))
+    doc = json.loads((stored(out, f"{ARENA}.match.json")).read_text(encoding="utf-8"))
     assert doc["selfCheck"]["mapSide"]["teams"] == {"1": ["ally"], "2": ["enemy"]}
 
 
@@ -191,7 +198,7 @@ def test_ship_names_file(tmp_path):
     names = tmp_path / "names.json"
     names.write_text(json.dumps({"4003": "PGSC108-Hipper"}), encoding="utf-8")
     assert main([str(tmp_path / "a.wowsreplay"), "-o", str(tmp_path / "out"), "--ship-names", str(names)]) == 0
-    t = pq.read_table(tmp_path / "out" / "99_testmap" / f"{ARENA}.parquet")
+    t = pq.read_table(stored(tmp_path / "out", f"{ARENA}.parquet"))
     assert "PGSC108-Hipper" in t.column("vehicle").to_pylist()
 
 

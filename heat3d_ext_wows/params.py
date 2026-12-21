@@ -54,6 +54,7 @@ class Ship:
     fire_dps: list[float] = field(default_factory=list)  # share of max health a second, per zone
     flood_dps: list[float] = field(default_factory=list)
     length: float | None = None  # metres
+    tier: int | None = None
 
 
 @dataclass
@@ -101,7 +102,7 @@ def _hp_key(name: str) -> tuple[int, str]:
 
 
 def _ship(entry: dict, table: dict) -> Ship:
-    s = Ship()
+    s = Ship(tier=entry.get("level") if isinstance(entry.get("level"), int) else None)
     comps = {k: v for k, v in entry.items() if isinstance(v, dict) and "_" in k}
     # Each kind of module the ship can mount: its last (top) variant for the guns, every variant for the ammunition.
     # Most are named by their kind (`B1_Artillery`), some by their gun (`B2_152_50`): those the upgrades name.

@@ -103,7 +103,8 @@
           "heat3d-wows-replay",
           "heat3d-wows"
         ],
-        "output": "parquet"
+        "output": "parquet",
+        "currentFrom": "0.13.0"
       }
     }
   ],

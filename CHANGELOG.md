@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0
+
+- Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+  `Trap/Trap_Domination_Random-T10_2026-11-20-5987920647829166.parquet`. Sorted by name, the matches that belong together
+  stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+  `unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them. A match
+  converted before keeps its old name and is still known, so it is not converted twice; `--force` writes it again under
+  the new name.
+- Each player of the match document has the `tier` of its ship, where the game's files are there.
+- Matches converted by 0.13.0 stay up to date in the 3DHeat Library: they hold the same, only their names are older.
+
 ## 0.13.0
 
 - `turret` rows for the secondary batteries too. The game does not send where secondaries aim, but it sends each

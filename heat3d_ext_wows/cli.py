@@ -23,9 +23,10 @@ import sys
 from pathlib import Path
 
 from . import __version__, gamefiles
+from .match_name import find_in, held, ids, is_held, settle
 from .replay import COLUMNS, HINTS, read_file
 from .sidecar import WHAT
-from .table import paths, write, write_sidecar
+from .table import write, write_sidecar
 
 SUFFIX = ".wowsreplay"
 #: The subcommands beside converting replays, with what each does (shown under `--help`; the docs' command
@@ -159,17 +160,23 @@ def _map_verb(argv: list[str]) -> int:
     return 1 if failed else 0
 
 
-def _catalog_names() -> dict[str, str] | None:
-    """shipId -> name from the ship catalogue (`catalog`), when one is under HEAT3D_LEVELS."""
+def _catalog_ships() -> dict[str, dict]:
+    """shipId -> ship from the ship catalogue (`catalog`), when one is under HEAT3D_LEVELS."""
     path = _levels("wows", "catalog.json")
     if not path.is_file():
-        return None
+        return {}
     try:
         items = json.loads(path.read_text(encoding="utf-8")).get("items", [])
     except (OSError, ValueError):
-        return None
-    return {i["aliases"][-1]: i["id"] for i in items
+        return {}
+    return {i["aliases"][-1]: i for i in items
             if i.get("kind") == "vehicle" and i.get("aliases") and i["aliases"][-1]}
+
+
+def _tiers(players: list[dict], ships: dict[str, dict]) -> list[int]:
+    """The tiers of a battle's ships as the game's parameters or the catalogue give them, for the match's name."""
+    known = [p.get("tier") or (ships.get(str(p.get("shipId")), {}).get("numbers") or {}).get("tier") for p in players]
+    return [int(t) for t in known if t]
 
 
 def _game_for_replays(given: str | None) -> Path | None:
@@ -232,20 +239,23 @@ def main(argv: list[str] | None = None) -> int:
     if not files:
         print(f"no {SUFFIX} files in {', '.join(args.replays)}", file=sys.stderr)
         return 2
-    names = json.loads(Path(args.ship_names).read_text(encoding="utf-8")) if args.ship_names else _catalog_names()
+    ships = _catalog_ships()
+    names = json.loads(Path(args.ship_names).read_text(encoding="utf-8")) if args.ship_names else {k: i["id"] for k, i in ships.items()}
+    have = held(args.out, "wows")
     game = _game_for_replays(args.game)
     failed = 0
     for f in files:
         try:
             defs, prm = _game_data(f, game)
             m = read_file(f, ship_names={str(k): str(v) for k, v in (names or {}).items()}, defs=defs, params=prm)
-            data, _doc = paths(args.out, m.map, m.name)
-            if data.exists() and not args.force:
-                print(f"{f.name}: already written, {data}")
+            if not args.force and is_held("wows", m.name, have):
+                print(f"{f.name}: already written, {next(iter(find_in(args.out, 'wows', m.name)), args.out)}")
                 continue
             data, _doc = write(args.out, m.map, m.name, m.rows, COLUMNS, HINTS, m.summary)
             if m.messages is not None:
                 write_sidecar(args.out, m.map, m.name, WHAT, m.messages)
+            data = settle(data, args.out, "wows", meta={"tiers": _tiers(m.summary["players"], ships)})[0]
+            have |= ids("wows", data.name)
             s = m.summary
             print(f"{f.name}: {s['positions']} positions of {len(s['players'])} ships at {s['hz']} Hz (own {s['ownHz']} Hz), "
                   f"{len(s['kills'])} sunk, {s['map']} ({s['clientVersion']}) -> {data}")

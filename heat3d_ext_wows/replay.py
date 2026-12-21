@@ -668,6 +668,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
             "relation": v.get("relation"),
             "shipId": v.get("shipId"),
             "vehicle": w.get("vehicle") or str(v.get("shipId") or ""),
+            "tier": params.ships[int(v["shipId"])].tier if params is not None and int(v.get("shipId") or 0) in params.ships else None,
             "entity": e,
             "own": bool(me) and v.get("name") == me,
             "samples": int(len(t.time)) if t is not None else 0,
