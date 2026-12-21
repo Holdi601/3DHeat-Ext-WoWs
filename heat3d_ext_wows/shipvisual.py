@@ -97,7 +97,8 @@ def _top(upgrades: dict, kind: str) -> dict | None:
 
 
 def config(ship: dict) -> tuple[dict | None, dict[str, dict]]:
-    """The ship's top configuration: its hull parameters and every component by kind (`artillery` -> the module)."""
+    """The ship's top configuration: its hull parameters and every component by kind (`artillery` -> the module). A
+    module names one part per hull it fits (`A2_Artillery`, `B2_Artillery`): the one the hull takes is the ship's."""
     upgrades = ship.get("ShipUpgradeInfo") or {}
     comps: dict[str, list[str]] = {}
     hull = _top(upgrades, "_Hull")
@@ -108,7 +109,7 @@ def config(ship: dict) -> tuple[dict | None, dict[str, dict]]:
         top = _top(upgrades, kind)
         for k, v in ((top or {}).get("components") or {}).items():
             if v and k != "hull":
-                comps[k] = v
+                comps[k] = [n for n in v if n in comps[k]] or v if k in comps else v
     out = {}
     for k, names in comps.items():
         for name in names:
@@ -176,14 +177,28 @@ def _hp_key(name: str) -> tuple:
     return (name.rsplit("_", 1)[0], int(m.group(1)) if m else 0, name)
 
 
-def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model: str, comps: dict[str, dict],
-          scale: float) -> ShipModel | None:
-    """The ship's levels of detail as pieces per part, or None when its visual is not in the asset database."""
+@dataclass
+class Layout:
+    """Where a ship's hull sections and mounts stand (the ship's frame, units), and the turrets' numbers."""
+
+    main: Visual
+    sections: list[tuple[Visual, np.ndarray]]
+    placed: list[tuple[Mount, Visual, np.ndarray]]
+    by_hp: dict[str, tuple[Visual, np.ndarray]]
+    #: The pack's turret number (`turret.N`) by hard point: main battery first, then the secondaries.
+    number: dict[str, int]
+    #: The game's gun number by hard point (`syncGun`, `shootOnClient` and `shootATBAGuns` bits, a shell's
+    #: `gunBarrelID`): the mount's place among its component's mounts by hard point number.
+    gun_id: dict[str, int]
+    left: dict[str, int]
+
+
+def layout(assets: Assets, ship_model: str, comps: dict[str, dict]) -> Layout | None:
+    """A ship's sections and mounts in place, without their geometry; None when its visual is not in the database."""
     main_path = assets.model_visual(ship_model)
     main = assets.visual(main_path) if main_path else None
     if main is None:
         return None
-    notes: list[str] = []
     left: dict[str, int] = {}
     # The hull sections: the ship visual's HP_<section> nodes with a visual of that name beside it.
     stem = main_path[: -len(".visual")]
@@ -234,12 +249,46 @@ def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model
     turning = [m for m, vis, _at in placed if m.component in TURNING and not m.on and "Rotate_Y" in vis.nodes]
     turning.sort(key=lambda m: (TURNING.index(m.component), _hp_key(m.hp)))
     number = {m.hp: k + 1 for k, m in enumerate(turning)}
-    # The game's gun number (`syncGun`, `shootOnClient` bits): the mount's place among its component's mounts by
-    # hard point number.
     gun_id: dict[str, int] = {}
     for comp in TURNING:
         own = sorted((m for m, _v, _a in placed if m.component == comp and not m.on), key=lambda m: _hp_key(m.hp))
         gun_id.update({m.hp: i for i, m in enumerate(own)})
+    return Layout(main, sections, placed, by_hp, number, gun_id, left)
+
+
+def rest_of(at: np.ndarray) -> float:
+    """The way a mount is built facing, from the bow (rad, + = to starboard)."""
+    return float(np.arctan2(at[2, 0], at[2, 2]))
+
+
+@dataclass
+class GunMount:
+    """One gun of a ship as the model has it: its hard point, the pack's turret number and its rest direction."""
+
+    hp: str
+    number: int | None  # None: a mount that does not turn has no turret of its own
+    rest: float
+
+
+def guns(assets: Assets, ship: dict) -> dict[tuple[int, int], GunMount]:
+    """Every main (0) and secondary (1) gun of the ship's top configuration by (weapon, game gun number)."""
+    hull, comps = config(ship)
+    lay = layout(assets, hull["model"], comps) if hull and hull.get("model") else None
+    if lay is None:
+        return {}
+    return {(TURNING.index(m.component), lay.gun_id[m.hp]): GunMount(m.hp, lay.number.get(m.hp), rest_of(at))
+            for m, _vis, at in lay.placed if m.component in TURNING and not m.on}
+
+
+def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model: str, comps: dict[str, dict],
+          scale: float) -> ShipModel | None:
+    """The ship's levels of detail as pieces per part, or None when its visual is not in the asset database."""
+    lay = layout(assets, ship_model, comps)
+    if lay is None:
+        return None
+    notes: list[str] = []
+    main, sections, placed, by_hp = lay.main, lay.sections, lay.placed, lay.by_hp
+    number, gun_id, left = lay.number, lay.gun_id, lay.left
     joints: dict = {}
     for m, vis, at in placed:
         k = number.get(m.hp)
@@ -248,7 +297,7 @@ def build(assets: Assets, geometry: Callable[[str], Geometry | None], ship_model
         yaw = vis.node("Rotate_Y") @ at
         pitch = vis.node("Rotate_X")
         joints[f"turret.{k}"] = {"joint": "yaw", "pivot": to_figure(yaw[3:4, :3], scale)[0].round(4).tolist(),
-                                 "rest": round(float(np.arctan2(at[2, 0], at[2, 2])), 4),
+                                 "rest": round(rest_of(at), 4),
                                  "weapon": "main_gun" if m.component == "artillery" else "secondary_gun",
                                  "gunId": gun_id.get(m.hp), "hp": m.hp}
         if pitch is not None:

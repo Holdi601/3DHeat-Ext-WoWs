@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 import struct
 
+import numpy as np
+
 from heat3d_ext_wows import bigworld as bw
 from heat3d_ext_wows import entitydefs as ed
 from heat3d_ext_wows import events as ev
@@ -316,3 +318,84 @@ def test_torpedoes_are_units_ending_where_the_server_says_or_at_their_reach():
     # 10 units run to the turn, 20 left northwards at 2 a second.
     (_, t, _, p), kw = end2
     assert math.isclose(t, 15.0) and math.isclose(p[2], 25.0) and kw["reason"] == "ran_out"
+
+
+# ---- every gun's turret, main and secondary
+
+
+def _guns(**secondary):
+    """A main gun fore and one on the side without stops, and two secondaries, one a side."""
+    d = math.radians
+    main = [pm.Gun("HP_1", d(10), (d(-140), d(140)), 0.0, 1, True), pm.Gun("HP_2", d(30), pm.ALL_ROUND, d(-90), 2, True)]
+    second = [pm.Gun("HP_S_1", d(20), (d(-150), 0.0), 0.0, 3, True), pm.Gun("HP_S_2", d(20), (0.0, d(150)), 0.0, 4, True)]
+    return {SHIP: {pm.MAIN: main, pm.SECONDARY: second}}
+
+
+def _turret_rows(n, fired, guns=None, bow=0.0):
+    rows = []
+    ev.turrets(n, guns or _guns(), lambda e, t: bow, lambda t, e, **kw: rows.append({"time": t, **kw}), {SHIP}, fired)
+    return rows
+
+
+def _at(rows, weapon, gid, t):
+    """A gun's yaw at `t`, linear between its keyframes, degrees."""
+    k = [(r["time"], r["turretYaw"]) for r in rows if r["weapon"] == weapon and r["gunId"] == gid]
+    assert [x[0] for x in k] == sorted(x[0] for x in k)
+    return math.degrees(float(np.interp(t, [x[0] for x in k], [x[1] for x in k]))) if k else None
+
+
+def test_barrel_numbers_name_the_gun():
+    def gun(barrel):
+        return st.Shell((0, 0, 0), (1, 0, 0), 1.0, None, 1, barrel).gun
+
+    assert gun(2) == (0, 2) and gun(2 << 5 | 3) == (0, 3)
+    assert gun(0x8000 | 13) == (1, 13) and gun(0x8000 | 1 << 5 | 4) == (1, 4)
+    assert gun(0x7FFF) is None and gun(None) is None and gun(-1) is None
+
+
+def test_a_secondary_turns_to_its_shell_and_only_the_one_that_fired():
+    d = math.radians
+    rows = _turret_rows(nm.Named(st.Decoded()), [ev.Fired(100.0, SHIP, pm.SECONDARY, 1, d(60), d(4))])
+    # At rest until the turn there starts, 60 degrees at 20 a second before the shot; there from then on.
+    assert abs(_at(rows, "secondary_gun", 1, 50.0)) < 0.1
+    assert abs(_at(rows, "secondary_gun", 1, 98.5) - 30) < 0.1
+    assert abs(_at(rows, "secondary_gun", 1, 100.0) - 60) < 0.1 and abs(_at(rows, "secondary_gun", 1, 500.0) - 60) < 0.1
+    assert abs(rows[-1]["turretPitch"] - d(4)) < 1e-3 and rows[-1]["how"] == "fire"
+    assert {r["gun"] for r in rows} == {4} and _at(rows, "secondary_gun", 0, 100.0) is None
+
+
+def test_a_secondary_without_a_shell_takes_its_batterys_aim_where_it_reaches():
+    n = nm.Named(st.Decoded())
+    n.gunfire = [(100.2, SHIP, pm.SECONDARY, 0b11)]
+    rows = _turret_rows(n, [ev.Fired(100.0, SHIP, pm.SECONDARY, None, 0.0), ev.Fired(100.1, SHIP, pm.SECONDARY, 1, math.radians(60))])
+    assert abs(_at(rows, "secondary_gun", 1, 101.0) - 60) < 0.1
+    assert _at(rows, "secondary_gun", 0, 101.0) is None  # the port gun cannot bear to starboard: nothing claimed
+
+
+def test_main_guns_by_their_own_rest_and_stops():
+    d = math.radians
+    # Only the gun that fired is set on its target; the wing turret's yaw counts from its own rest, abeam.
+    rows = _turret_rows(nm.Named(st.Decoded()), [ev.Fired(10.0, SHIP, pm.MAIN, 1, d(-60))])
+    assert abs(_at(rows, "main_gun", 1, 10.0) - 30) < 0.1 and _at(rows, "main_gun", 0, 10.0) is None
+    # Without stops it goes the short way round, past half a turn: 170 to 190, never back through 0.
+    rows = _turret_rows(nm.Named(st.Decoded()), [ev.Fired(10.0, SHIP, pm.MAIN, 1, d(80)), ev.Fired(20.0, SHIP, pm.MAIN, 1, d(100))])
+    assert abs(_at(rows, "main_gun", 1, 10.0) - 170) < 0.1 and abs(_at(rows, "main_gun", 1, 20.0) - 190) < 0.1
+    # One with stops waits at the nearer stop.
+    rows = _turret_rows(nm.Named(st.Decoded()), [ev.Fired(10.0, SHIP, pm.MAIN, 0, d(-170))])
+    assert abs(_at(rows, "main_gun", 0, 10.0) + 140) < 0.1
+
+
+def test_arcs_from_the_table_0_to_0_is_all_round():
+    gun = {"rotationSpeed": (10.0,), "horizSector": (0.0, 0.0), "ammoList": ()}
+    ship = pm._ship({"A_Artillery": {"HP_XGM_1": gun, "HP_XGM_2": {**gun, "horizSector": (-90.0, 45.0)}}}, {})
+    a, b = ship.guns[pm.MAIN]
+    assert a.arc == pm.ALL_ROUND and b.arc == (math.radians(-90), math.radians(45))
+
+
+def test_gunfire_names_the_turret_of_every_gun():
+    n = nm.Named(st.Decoded())
+    n.gunfire = [(1.0, SHIP, pm.MAIN, 0b10), (2.0, SHIP, pm.SECONDARY, 0b11), (3.0, OTHER, pm.MAIN, 0b1), (4.0, OTHER, pm.SECONDARY, 0b1)]
+    rows = []
+    assert ev.gunfire(n, lambda t, e, **kw: rows.append((e, kw["weapon"], kw["gunId"], kw["gun"])), _guns()) == 5
+    assert rows == [(SHIP, "main_gun", 1, 2), (SHIP, "secondary_gun", 0, 3), (SHIP, "secondary_gun", 1, 4),
+                    (OTHER, "main_gun", 0, 1), (OTHER, "secondary_gun", 0, None)]

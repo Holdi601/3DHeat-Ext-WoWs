@@ -549,22 +549,34 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
             i = _fresh(tracks.get(e), t)
             return float(tracks[e].yaw[i]) if i is not None else None
 
-        ship_guns = {e: (ship_params(e).guns.get(pm.MAIN, []) if ship_params(e) else []) for e in by_entity}
-        # Each main-battery salvo: where its shells were aimed, as seen from the ship.
-        fired = []
+        ship_guns = {e: {w: params.ship_guns(int(ship_id[e]), w) for w in pm.WEAPONS} for e in by_entity if ship_params(e)}
+        # Each shell of the main and secondary guns: the gun it left and where it was aimed, as seen from the gun
+        # (a shell first seen in flight: from the ship).
+        fired: list[ev.Fired] = []
         for sv in dec.salvoes:
             sp = ship_params(sv.owner)
-            if sv.kind != "shell" or not sp or sp.ammo.get(sv.params) != "main_gun" or not sv.items or sv.owner not in tracks:
+            word = sp.ammo.get(sv.params) if sp else None
+            if sv.kind != "shell" or word not in ("main_gun", "secondary_gun") or sv.owner not in tracks:
                 continue
+            weapon = pm.MAIN if word == "main_gun" else pm.SECONDARY
             i = _fresh(tracks[sv.owner], sv.time)
-            to = sv.items[0].to
-            if i is not None and to is not None:
-                tr = tracks[sv.owner]
-                fired.append((sv.time, sv.owner, math.atan2(to[0] - float(tr.x[i]), to[2] - float(tr.z[i]))))
+            if i is None:
+                continue
+            tr = tracks[sv.owner]
+            seen: set[int | None] = set()
+            for sh in sv.items:
+                gun = sh.gun if sh.gun is not None and sh.gun[0] == weapon else None
+                gid = gun[1] if gun else None
+                if sh.to is None or gid in seen:
+                    continue
+                seen.add(gid)
+                at = sh.pos if gun else (float(tr.x[i]), 0.0, float(tr.z[i]))
+                fired.append(ev.Fired(sv.time, sv.owner, weapon, gid, math.atan2(sh.to[0] - at[0], sh.to[2] - at[2]),
+                                      math.asin(max(-1.0, min(1.0, sh.dir[1]))) if gun else None))
         events_found["turret"] = ev.turrets(named, ship_guns, heading,
                                             lambda t, e, **kw: add("turret", t, e, where(e, t), **kw),
                                             set(by_entity), fired)
-        events_found["gunfire"] = ev.gunfire(named, lambda t, e, **kw: add("gunfire", t, e, where(e, t), **kw))
+        events_found["gunfire"] = ev.gunfire(named, lambda t, e, **kw: add("gunfire", t, e, where(e, t), **kw), ship_guns)
         events_found["fires"] = sum(not b.flood for b in burning)
         events_found["floods"] = sum(b.flood for b in burning)
         events_found["burnEnds"] = dict(Counter(f"{'flood' if b.flood else 'fire'}:{b.ended}" for b in burning))

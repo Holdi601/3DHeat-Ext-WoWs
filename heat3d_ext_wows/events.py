@@ -8,6 +8,7 @@ damage kinds `penetration`, `overpen`, `nopen`, `ricochet`, `explosion`, `torped
 
 from __future__ import annotations
 
+import bisect
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -65,12 +66,26 @@ def wrap(a: float) -> float:
 
 
 @dataclass
+class Fired:
+    """One shell as it left its ship: which gun (None: not said), the world bearing it was aimed on, its elevation."""
+
+    time: float
+    ship: int
+    weapon: int
+    gid: int | None
+    bearing: float
+    pitch: float | None = None
+
+
+@dataclass
 class _Gun:
     weapon: int
     gid: int
     speed: float
     arc: tuple[float, float]
     rest: float
+    number: int | None = None  # the model pack's turret number
+    placed: bool = False  # `rest` is the model's own
     yaw: float | None = None  # turret frame
     pitch: float = 0.0
     at: float = 0.0
@@ -87,43 +102,70 @@ class _Gun:
         step = self.speed * max(0.0, t - self.at)
         return self.goal if abs(d) <= step else self.yaw + math.copysign(step, d)
 
+    def reach(self, a: float) -> float:
+        """
+        Where the turret points to be on `a` (turret frame): `a` as its arc has it, or the stop nearest to it; for a
+        turret without stops the turn nearest to where it is now, so it goes the short way (its yaw may pass pi).
+        """
+        lo, hi = self.arc
+        if math.isinf(hi):
+            return a if self.yaw is None else self.yaw + wrap(a - self.yaw)
+        for x in (a, a - 2 * math.pi, a + 2 * math.pi):
+            if lo <= x <= hi:
+                return x
+        return lo if abs(wrap(a - lo)) <= abs(wrap(a - hi)) else hi
 
-def turrets(n: nm.Named, ship_guns: dict[int, list[pm.Gun]], heading: Callable[[int, float], float | None],
-            emit: Callable[..., None], ships: set[int],
-            salvoes: list[tuple[float, int, float]] = ()) -> dict[str, Any]:
+    def covers(self, a: float) -> bool:
+        lo, hi = self.arc
+        return math.isinf(hi) or any(lo - ARC_SLACK <= x <= hi + ARC_SLACK for x in (a, a - 2 * math.pi, a + 2 * math.pi))
+
+
+#: How far past its stop an aim may lie and still be a gun's (the ship turns between two packets), rad.
+ARC_SLACK = math.radians(5)
+#: A secondary that fired without a shell of its own in the stream takes its battery's aim within this time, seconds.
+BATTERY_AIM = 1.0
+
+
+def turrets(n: nm.Named, ship_guns: dict[int, dict[int, list[pm.Gun]]], heading: Callable[[int, float], float | None],
+            emit: Callable[..., None], ships: set[int], fired: list[Fired] = ()) -> dict[str, Any]:
     """
-    `turret` keyframes per main gun: exact where the game synchronises a gun (`sync`), on the target where the ship
-    fires its main battery (`fire`: `salvoes` as time, ship, world bearing of the shells' aim point), else turning
-    towards the ship's aim at the gun's traverse speed within its arc (`aim`); secondaries at their
-    synchronisations only. `ship_guns` the main guns per ship entity (from the parameters; without them a ship's
-    guns are those the synchronisations name, turning at once). Each gun's rest direction (fore or aft) is taken
-    from the synchronisations where they come with a fresh aim, else from the parameters. Returns counts and how
-    far the simulation was from the game's next synchronisation.
+    `turret` keyframes per gun. Main guns: exact where the game synchronises a gun (`sync`), on the target where a
+    gun fires (`fire`: `fired`; every main gun where the shell does not say which), else turning towards the ship's
+    aim at the gun's traverse speed within its arc (`aim`). Secondaries, whose aim the game does not send: at rest
+    until they first fire; on their shell's aim as each fires (`fire`), turned there at their traverse speed just
+    before (`aim`), and left there after. A secondary that fired with no shell of its own seen takes the aim of its
+    battery's shells about then, where its arc reaches it. `ship_guns` the guns per ship entity and weapon (from the
+    parameters; without them a ship's guns are those the synchronisations name, turning at once). A main gun's rest
+    direction is the model's; without the model it is taken from the synchronisations where they come with a fresh
+    aim, else from the parameters. Returns counts and how far the simulation was from the game's next
+    synchronisation.
     """
     events: list[tuple[float, int, str, Any]] = []
     for t, e, weapon, gid, yaw, pitch, _alive in n.guns:
         events.append((t, 0, "sync", (e, weapon, gid, yaw, pitch)))
-    for t, e, bearing in salvoes:
-        events.append((t, 1, "fire", (e, bearing)))
+    for f in fired:
+        events.append((f.time, 1, "fire", f))
     for e, aims in n.aims.items():
         for t, raw in aims:
-            events.append((t, 2, "aim", (e, nm.aim(raw)[0])))
-    events.sort(key=lambda x: (x[0], x[1]))
+            events.append((t, 2, "aim", Fired(t, e, pm.MAIN, None, nm.aim(raw)[0])))
     guns: dict[tuple[int, int, int], _Gun] = {}
     votes: dict[tuple[int, int], list[int]] = defaultdict(lambda: [0, 0])
 
     def gun(e: int, weapon: int, gid: int) -> _Gun:
         k = (e, weapon, gid)
         if k not in guns:
-            spec = ship_guns.get(e, []) if weapon == pm.MAIN else []
+            spec = ship_guns.get(e, {}).get(weapon, [])
             g = spec[gid] if gid < len(spec) else None
-            guns[k] = _Gun(weapon, gid, g.speed if g else 0.0, g.arc if g else (-math.pi, math.pi),
-                           g.rest if g else 0.0)
+            guns[k] = _Gun(weapon, gid, g.speed, g.arc, g.rest, g.number, g.placed) if g else \
+                _Gun(weapon, gid, 0.0, (-math.pi, math.pi), 0.0)
         return guns[k]
 
     for e in ships:
-        for gid, _ in enumerate(ship_guns.get(e, [])):
-            gun(e, pm.MAIN, gid)
+        for weapon, spec in ship_guns.get(e, {}).items():
+            for gid, _ in enumerate(spec):
+                gun(e, weapon, gid)
+    events += [(f.time, 1, "fire", f) for f in _battery_aims(n, fired, heading, gun, ship_guns)]
+    events.sort(key=lambda x: (x[0], x[1]))
     counts: dict[str, Any] = {"sync": 0, "aim": 0, "fire": 0}
     errors: dict[str, list[float]] = {"all": [], "freshAim": []}
     last_aim: dict[int, tuple[float, float]] = {}
@@ -132,9 +174,8 @@ def turrets(n: nm.Named, ship_guns: dict[int, list[pm.Gun]], heading: Callable[[
         y = g.now(t)
         if y is None:
             return
-        emit(t, e, weapon=pm.WEAPONS.get(g.weapon, "unknown"), gunId=g.gid,
-             gun=g.gid + 1 if g.weapon == pm.MAIN else None, turretYaw=round(wrap(y), 4),
-             turretPitch=round(g.pitch, 4), how=how)
+        emit(t, e, weapon=pm.WEAPONS.get(g.weapon, "unknown"), gunId=g.gid, gun=gun_number(g.weapon, g.gid, g),
+             turretYaw=round(y, 4), turretPitch=round(g.pitch, 4), how=how)
         counts[how] += 1
 
     def settle(g: _Gun, e: int, until: float) -> None:
@@ -171,6 +212,25 @@ def turrets(n: nm.Named, ship_guns: dict[int, list[pm.Gun]], heading: Callable[[
             key(g, e, t, "aim")  # starts, or turns back: a keyframe; a turn that goes on needs none
         g.goal = goal
 
+    def shoot(g: _Gun, e: int, t: float, goal: float, pitch: float | None) -> None:
+        """`g` fires at `t`: on its target then."""
+        pitch = g.pitch if pitch is None else pitch
+        if g.weapon != pm.MAIN and g.yaw is None:
+            g.yaw, g.at = 0.0, min(t, 0.0)  # at rest until it is first used
+        still = g.yaw is not None and g.goal is None and abs(goal - g.yaw) < STILL
+        if still and abs(pitch - g.pitch) < STILL:
+            return
+        if g.yaw is not None and g.goal is not None:
+            g.yaw, g.at = g.now(t), t  # a turn under way ends here
+            key(g, e, t, "aim")
+        elif g.yaw is not None:
+            # Its turn there, as late as its traverse speed allows.
+            start = max(g.at, t - (abs(goal - g.yaw) / g.speed if g.speed > 0 else 0.0))
+            g.at = start
+            key(g, e, start, "aim")
+        g.yaw, g.pitch, g.at, g.goal = goal, pitch, t, None
+        key(g, e, t, "fire")
+
     for t, _, kind, data in events:
         if kind == "sync":
             e, weapon, gid, yaw, pitch = data
@@ -178,7 +238,7 @@ def turrets(n: nm.Named, ship_guns: dict[int, list[pm.Gun]], heading: Callable[[
             settle(g, e, t)
             was = g.now(t)
             fresh = e in last_aim and t - last_aim[e][0] <= 3.0
-            if weapon == pm.MAIN and fresh:
+            if weapon == pm.MAIN and fresh and not g.placed:
                 h = heading(e, t)
                 if h is not None:
                     v = votes[(e, gid)]
@@ -189,31 +249,25 @@ def turrets(n: nm.Named, ship_guns: dict[int, list[pm.Gun]], heading: Callable[[
                 if fresh:
                     errors["freshAim"].append(abs(wrap(was - yaw)))
             g.synced = t
-            g.yaw, g.pitch, g.at, g.goal = wrap(yaw), -wrap(pitch), t, None
+            exact = wrap(yaw)
+            g.yaw, g.pitch, g.at, g.goal = g.reach(exact) if g.covers(exact) else exact, -wrap(pitch), t, None
             key(g, e, t, "sync")
             continue
-        e, bearing = data
+        e = data.ship
         h = heading(e, t)
         if h is None:
             continue
         if kind == "aim":
-            last_aim[e] = (t, bearing)
-        for (ge, weapon, _gid), g in guns.items():
-            if ge != e or weapon != pm.MAIN:
-                continue
+            last_aim[e] = (t, data.bearing)
+        aimed = [guns[(e, data.weapon, data.gid)]] if data.gid is not None and (e, data.weapon, data.gid) in guns else \
+            [g for (ge, w, _gid), g in guns.items() if ge == e and w == data.weapon == pm.MAIN]
+        for g in aimed:
             settle(g, e, t)
-            goal = min(max(wrap(bearing - h - g.rest), g.arc[0]), g.arc[1])
+            goal = g.reach(wrap(data.bearing - h - g.rest))
             if kind == "fire":
-                # It fired: on its target now (a turn under way ends here).
-                if g.yaw is not None and g.goal is None and abs(goal - g.yaw) < STILL:
-                    continue
-                if g.yaw is not None and g.goal is not None:
-                    g.yaw, g.at = g.now(t), t
-                    key(g, e, t, "aim")
-                g.yaw, g.at, g.goal = goal, t, None
-                key(g, e, t, "fire")
-                continue
-            toward(g, e, t, goal)
+                shoot(g, e, t, goal, data.pitch)
+            else:
+                toward(g, e, t, goal)
     for (e, _w, _gid), g in guns.items():
         settle(g, e, math.inf)
     for name, errs in errors.items():
@@ -226,13 +280,51 @@ def turrets(n: nm.Named, ship_guns: dict[int, list[pm.Gun]], heading: Callable[[
     return counts
 
 
-def gunfire(n: nm.Named, emit: Callable[..., None]) -> int:
+def _battery_aims(n: nm.Named, fired: list[Fired], heading: Callable[[int, float], float | None],
+                  gun: Callable[[int, int, int], _Gun], ship_guns: dict[int, dict[int, list[pm.Gun]]]) -> list[Fired]:
+    """For each secondary that fired with no shell of its own seen: the nearest in time of its battery's aims its arc
+    reaches (`BATTERY_AIM`), as if fired by it."""
+    by: dict[int, list[Fired]] = defaultdict(list)
+    for f in fired:
+        if f.weapon == pm.SECONDARY:
+            by[f.ship].append(f)
+    out = []
+    for t, e, weapon, bits in n.gunfire:
+        shells = by.get(e)
+        if weapon != pm.SECONDARY or not shells:
+            continue
+        lo = bisect.bisect_left(shells, t - BATTERY_AIM, key=lambda f: f.time)
+        near = sorted((f for f in shells[lo:bisect.bisect_right(shells, t + BATTERY_AIM, key=lambda f: f.time)]),
+                      key=lambda f: abs(f.time - t))
+        h = heading(e, t) if near else None
+        if h is None:
+            continue
+        for gid in range(32):
+            if not bits >> gid & 1 or gid >= len(ship_guns.get(e, {}).get(weapon, [])) or any(f.gid == gid for f in near):
+                continue
+            g = gun(e, weapon, gid)
+            hit = next((f for f in near if g.covers(wrap(f.bearing - h - g.rest))), None)
+            if hit is not None:
+                out.append(Fired(t, e, weapon, gid, hit.bearing, hit.pitch))
+    return out
+
+
+def gun_number(weapon: int, gid: int, g: Any) -> int | None:
+    """The model pack's turret number of a gun (`g`: its facts, `pm.Gun` or `_Gun`, or None), empty for one that does
+    not turn on its own there; without the ship's model a main gun is its gun id + 1."""
+    if g is not None and (g.placed or g.number is not None):
+        return g.number
+    return gid + 1 if weapon == pm.MAIN else None
+
+
+def gunfire(n: nm.Named, emit: Callable[..., None], ship_guns: dict[int, dict[int, list[pm.Gun]]] | None = None) -> int:
     count = 0
     for t, e, weapon, bits in n.gunfire:
+        spec = (ship_guns or {}).get(e, {}).get(weapon, [])
         for gid in range(32):
             if bits >> gid & 1:
                 emit(t, e, weapon=pm.WEAPONS.get(weapon, "unknown"), gunId=gid,
-                     gun=gid + 1 if weapon == pm.MAIN else None)
+                     gun=gun_number(weapon, gid, spec[gid] if gid < len(spec) else None))
                 count += 1
     return count
 

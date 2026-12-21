@@ -90,7 +90,9 @@ every call decodes and the damage, shells and shell ends agree with what the sha
 - **Modules** (`receiveHitLocationStateChange`): each module's health, state and repair time.
 - **Aim and turrets:** each ship's aim bearing and distance (`targetLocalPos`), the guns' exact angles now and
   then (`syncGun`), which guns fired (`shootOnClient`, `shootATBAGuns`); turrets turn towards the aim at their
-  rotation speed from the parameter table.
+  rotation speed from the parameter table. Each shell names the barrel it left (`gunBarrelID`: the gun number
+  in the low five bits, its barrel above them, the top bit set for a secondary), which puts that gun on its
+  target as it fires; for secondaries, whose aim is not sent, that is all there is.
 - **Aircraft:** squadrons with their waypoints, minimap positions, planes shot down and by whom.
 - **Torpedoes:** launch, turns (homing) and corrections, and where they ended.
 - **Bombs, rockets, skip bombs, depth charges:** where each falls.

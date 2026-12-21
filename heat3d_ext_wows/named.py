@@ -197,7 +197,7 @@ def decode(calls: list[bw.Call], ships: set[int], avatar: int | None, defs: Any)
                     for s in p["shots"]:
                         pos, to = _vec(s["pos"]), _vec(s["tarPos"])
                         items.append(st.Shell(pos, st.launched(pos, float(s["pitch"]), to), float(s["speed"]), to,
-                                              int(s["shotID"])))
+                                              int(s["shotID"]), int(s.get("gunBarrelID", -1))))
                     dec.salvoes.append(st.Salvo(t, "shell", int(p["paramsID"]), int(p["ownerID"]), int(p["salvoID"]),
                                                 items))
             elif name == "receiveTorpedoes":

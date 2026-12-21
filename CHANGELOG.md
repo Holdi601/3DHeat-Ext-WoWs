@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.13.0
+
+- `turret` rows for the secondary batteries too. The game does not send where secondaries aim, but it sends each
+  shell with the barrel it left: a secondary rests until it first fires, is on its own shell's target as it fires
+  and turns there at its traverse speed. Where no shell of its own was in view it takes its battery's target
+  about then, if its arc reaches it.
+- Shells carry the gun they left (the game's `gunBarrelID`), so only the turret that fired is set on the target,
+  at the shell's elevation, and no longer the whole battery.
+- `gunfire` rows say the turret for secondaries as for main guns: `gun` is `turret.N` of the model pack.
+- Turrets without stops turn: the game writes their arc as 0 to 0 degrees, which held them at rest on several
+  ships. Such a turret's `turretYaw` runs on past pi instead of jumping to -pi.
+- A turret's rest direction is read from the ship's model (wing turrets that rest abeam), no longer guessed from
+  its place along the hull.
+- Models: a ship takes the gun, torpedo and other parts made for its top hull. A module names one part per hull and
+  the first was taken: 39 ships had an older hull's guns (Dresden 10 of 12, Bogatyr 10 of 14). Extract the models
+  again to get those: `heat3d-wows-replay models --only <names>`.
+
 ## 0.12.0
 
 - Maps: every placed model (island tiles, rocks, cliffs, buildings, wharves, and now wrecks, boats, vehicles and

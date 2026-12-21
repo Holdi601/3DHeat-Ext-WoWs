@@ -6,7 +6,7 @@ import struct
 import numpy as np
 import pytest
 
-from heat3d_ext_wows import assetsbin, geometry, meshopt, packglb, shippack, shipvisual
+from heat3d_ext_wows import assetsbin, geometry, meshopt, packglb, params, shippack, shipvisual
 
 # ------------------------------------------------------------------------------------------------ test encoders
 
@@ -342,6 +342,26 @@ def test_config_takes_the_top_upgrades():
     assert hull["model"] == "b.model" and comps["artillery"] is ship["AB2_Artillery"]
     ms = {(m.hp, m.model, m.on) for m in shipvisual.mounts(comps)}
     assert ms == {("HP_AGM_1", "g2.model", ""), ("HP_AGA_1", "aa.model", ""), ("HP_AGA_2", "aa.model", "HP_AGM_1")}
+
+
+def test_config_takes_the_part_its_hull_fits():
+    """A gun module names one part per hull: the top hull's is mounted, not the first named (a hull with 14 hard
+    points had the 10 guns of the older one), and the guns the reader numbers are the same."""
+    guns = lambda n: {f"HP_RGM_{i}": {"model": "g.model", "rotationSpeed": (10.0,)} for i in range(1, n + 1)}
+    ship = {
+        "id": 7, "typeinfo": {"type": "Ship"},
+        "A_Hull": {"model": "a.model"}, "B_Hull": {"model": "b.model"},
+        "A1_127_50": guns(10), "B1_127_50": guns(14), "A2_152_50": guns(10), "B2_152_50": guns(14),
+        "ShipUpgradeInfo": {
+            "H1": {"ucType": "_Hull", "prev": "", "components": {"hull": ["A_Hull"], "artillery": ["A1_127_50", "A2_152_50"]}},
+            "H2": {"ucType": "_Hull", "prev": "H1", "components": {"hull": ["B_Hull"], "artillery": ["B1_127_50", "B2_152_50"]}},
+            "G1": {"ucType": "_Artillery", "prev": "", "components": {"artillery": ["A1_127_50", "B1_127_50"]}},
+            "G2": {"ucType": "_Artillery", "prev": "G1", "components": {"artillery": ["A2_152_50", "B2_152_50"]}},
+        },
+    }
+    assert shipvisual.config(ship)[1]["artillery"] is ship["B2_152_50"]
+    # The parts are named by their gun here, not `B2_Artillery`: the reader has them all the same.
+    assert len(params.from_table({"S": ship}).ships[7].guns[params.MAIN]) == 14
 
 
 # --------------------------------------------------------------------------------------- levels and splitting

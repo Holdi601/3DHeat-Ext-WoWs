@@ -52,6 +52,20 @@ class Shell:
     to: tuple[float, float, float] | None = None
     #: The shell's number within its shooter (the same number where it ends), where read.
     shot_id: int | None = None
+    #: The barrel it left (`gunBarrelID`), where read: see `gun`.
+    barrel: int | None = None
+
+    @property
+    def gun(self) -> tuple[int, int] | None:
+        """
+        The gun it left as (weapon: 0 main, 1 secondary; the game's gun number), None where the call does not say
+        (a shell first seen in flight). The barrel's number is the gun's in the low 5 bits, the barrel within the
+        gun above them, and bit 15 set for a secondary; 0x7fff is no barrel.
+        """
+        b = self.barrel
+        if b is None or b < 0 or b & 0x7FFF == 0x7FFF:
+            return None
+        return b >> 15 & 1, b & 31
 
 
 @dataclass
