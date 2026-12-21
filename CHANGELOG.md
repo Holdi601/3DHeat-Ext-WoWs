@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.12.0
+
+- Maps: every placed model (island tiles, rocks, cliffs, buildings, wharves, and now wrecks, boats, vehicles and
+  fences) is one `props:<map> <model>` node with `EXT_mesh_gpu_instancing` in the game's own levels of detail:
+  the finest as the node's mesh, the coarser in `extras.lods`, the game's switch distances in
+  `extras.lodDistances`, `extras.family` (`rock`, `building`, `wreck`, `vehicle`, `fence`). Each placement's
+  exact rows (`_ROW0`..`_ROW2`) beside glTF's translation, rotation and scale: many tiles are stretched along
+  the map's axes, which glTF's three cannot say. Up to 0.11 the tiles and buildings were melted into two meshes
+  at one coarse level each (about 320 triangles a tile): the beaches looked bulky close up. `ground:<map> rocks`
+  and `structure:<map> buildings` are gone. Needs a 3DHeat that reads `_ROW0`..`_ROW2` and `lodDistances`;
+  an older one draws the new nodes as trees, only turned about the vertical.
+- Maps: the terrain at the height grid's full resolution (`medium` was every second point) and kept 0.25 units
+  under the island tiles: the grid lies above the tiles (a 4-unit shelf under the beaches), which buried the
+  beaches under a stepped shelf. `.json` `parts.terrain.underTiles`. The tiles are painted into the ground
+  picture at their finest level.
+- Maps: the finer levels of detail of a placed model kept only up to a triangle budget per detail level, so
+  rocks and cliffs stay light; tile skirts under the sea take the sea floor's colour.
+- Docs: [Maps as levels](docs/maps.md) gains Placed models and Terrain.
+
 ## 0.11.1
 
 - `models` works again: 0.11.0 stopped on the first ship (a local name hid the mount reader). A test now checks
@@ -28,20 +47,6 @@
 - Ranges per ship from the ship as fitted and the parameter table (`range`), consumables used (`consumable`) and
   the ranges they switch on (`range_on`); anything the replay does not say is marked in `assumed`.
 - Ship models: each turret's `extras` say its `weapon`, `gunId` and hard point.
-- Maps: every placed model (island tiles, rocks, cliffs, buildings, wharves, and now wrecks, boats, vehicles and
-  fences) is one `props:<map> <model>` node with `EXT_mesh_gpu_instancing` in the game's own levels of detail:
-  the finest as the node's mesh, the coarser in `extras.lods`, the game's switch distances in
-  `extras.lodDistances`, `extras.family` (`rock`, `building`, `wreck`, `vehicle`, `fence`). Each placement's
-  exact rows (`_ROW0`..`_ROW2`) beside glTF's translation, rotation and scale: many tiles are stretched along
-  the map's axes, which glTF's three cannot say. Up to 0.10 the tiles and buildings were melted into two meshes
-  at one coarse level each (about 320 triangles a tile): the beaches looked bulky close up. `ground:<map> rocks`
-  and `structure:<map> buildings` are gone. Needs a 3DHeat that reads `_ROW0`..`_ROW2` and `lodDistances`;
-  an older one draws the new nodes as trees, only turned about the vertical.
-- Maps: the terrain at the height grid's full resolution (`medium` was every second point) and kept 0.25 units
-  under the island tiles: the grid lies above the tiles (a 4-unit shelf under the beaches), which buried the
-  beaches under a stepped shelf. `.json` `parts.terrain.underTiles`. The tiles are painted into the ground
-  picture at their finest level.
-- Docs: [Maps as levels](docs/maps.md) gains Placed models and Terrain.
 
 ## 0.10.1
 
