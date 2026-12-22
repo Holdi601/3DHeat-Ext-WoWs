@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0
+
+- Maps: trees in the game's own shape. Each tree kind is its SpeedTree mesh with its leaf atlas (leaves cut out by
+  their alpha, drawn from both sides) as the finest level, a thinned crown second and two crossed cards with a
+  rendered side picture third; the levels switch at the distances where a tree is about 110 and 40 pixels tall.
+  Before, every tree was a coloured stand-in.
+- Maps: placed models in their own pictures. Island tiles get a picture baked from their ground layers (each
+  layer's texture repeating as in the game, blend weights, overlay, snow on upward faces, sea-floor fade below the
+  water line); other models carry their diffuse textures (alpha-tested ones as cut-outs). One glTF primitive per
+  material. A map grows by about a fifth.
+
 ## 0.14.0
 
 - Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
