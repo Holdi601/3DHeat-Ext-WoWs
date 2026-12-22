@@ -142,3 +142,90 @@ def test_a_tile_skirt_below_the_sea_takes_the_sea_floor_colour():
     v, _f, c = mapprops.shape_of(vis, G(), ["s1"], lambda m: (1, 2, 3), lambda m: Look())
     assert v[2, 1] == 2 and c[2].tolist() == [30, 30, 30]  # above the sea: the tile's own colour
     assert c[0].tolist() == maplevel.sea_colour(np.array([-3.0]))[0].astype(np.uint8).tolist()  # its skirt: sea floor
+
+
+# ------------------------------------------------------------------ pictures of the placed models
+
+
+class UvGeo(Geo):
+    def uv(self, v):
+        return np.array([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9], [0.5, 0.5]], np.float32)
+
+
+def test_tile_bake_repeats_the_layers_mixes_by_weight_and_snows_on_up_faces():
+    stone = np.zeros((4, 4, 4), np.uint8)
+    stone[...] = (100, 100, 100, 255)
+    stone[:2, :2] = (200, 0, 0, 255)  # a checker: the layer's own picture, not its mean
+    moss = np.zeros((4, 4, 4), np.uint8)
+    moss[...] = (0, 150, 0, 255)
+    blend = np.zeros((2, 2, 4), np.uint8)
+    blend[:, 0] = (255, 0, 0, 0)  # u < 0.5 all stone ...
+    blend[:, 1] = (0, 255, 0, 0)  # ... u >= 0.5 all moss
+    look = mapcolour.TileLook([stone, moss], blend, mapcolour.Weather(0.0), scale=2.0)
+    uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32)
+    f = np.array([[0, 1, 2], [0, 2, 3]])
+    pic = look.bake(uv, f, np.ones(4, np.float32), np.ones(4, np.float32), side=16)
+    assert pic.shape == (16, 16, 3)
+    # the layer repeats twice across: 8 px a repeat, its red quarter 4 px
+    assert pic[0, 0].tolist() == [200, 0, 0] and pic[0, 5].tolist() == [100, 100, 100]
+    assert pic[8, 0].tolist() == [200, 0, 0] and pic[5, 2].tolist() == [100, 100, 100]
+    assert pic[5, 12].tolist() == [0, 150, 0]
+    snowy = mapcolour.TileLook([stone, moss], blend, mapcolour.Weather(1.0), scale=2.0)
+    up = np.array([1, 1, 0, 0], np.float32)  # the far edge's faces stand upright
+    pic2 = snowy.bake(uv, f, up, np.ones(4, np.float32), side=16)
+    assert pic2[0, 14].min() > 200  # flat: snow
+    assert pic2[15, 1].tolist() == pic[15, 1].tolist()  # upright: no snow
+
+
+def test_placed_models_carry_their_pictures_per_material():
+    calls = []
+
+    def texture(mfm, uv, f, up, y):
+        calls.append((mfm, len(uv), len(f)))
+        return "k1" if mfm == "m.mfm" else None
+
+    b = mapprops.Builder("medium", texture=texture, images={"k1": (b"jpeg", "image/jpeg", None, False)})
+    vis = Vis([(50.0, ["s2"]), (500.0, ["s1"])])
+    b.add("content/x/R/R.model", "rock", vis, UvGeo(), game_matrix(turn_y(0.3), [1, 0, 1]), False)
+    (k,) = b.kinds()
+    assert calls[0] == ("m.mfm", 5, 8)  # the finest kept level first
+    assert all(isinstance(s, dict) for s in k.lods) and k.images == {"k1": (b"jpeg", "image/jpeg", None, False)}
+    s = k.lods[0]
+    assert s["prims"] == [(0, 8, "k1")] and np.allclose(s["uv"][0], [0.1, 0.1]) and k.triangles == [8, 4]
+    # without a picture the plain shape stays
+    b2 = mapprops.Builder("medium", texture=lambda *a: None)
+    b2.add("content/x/R/R.model", "rock", vis, UvGeo(), game_matrix(turn_y(0.3), [1, 0, 1]), False)
+    (k2,) = b2.kinds()
+    assert isinstance(k2.lods[0], tuple) and k2.images is None
+
+
+def test_level_writes_one_primitive_per_material_with_its_texture(tmp_path):
+    from test_maps import SETTINGS_ATTR, read_glb, space_bin, terrain_bin, translate
+
+    class TwoSets(Vis):
+        def __init__(self):
+            super().__init__([(500.0, ["s1", "s2"])])
+            self.render_sets["s2"].mfm = "glass.mfm"
+
+    srcs = {1: maplevel.Source("content/location/building/H/H.model", TwoSets(), UvGeo())}
+    files = maplevel.MapFiles("97_test", SETTINGS_ATTR, terrain_bin(np.full((14, 14), 3.0), 2, 7),
+                              space_bin([(translate(1, 3, 1), 1)]), None, None, "Test", "1")
+    images: dict = {}
+
+    def texture(mfm, uv, f, up, y):
+        if mfm != "m.mfm":
+            return None
+        images["wall"] = (b"\xff\xd8wall", "image/jpeg", None, False)
+        return "wall"
+
+    maplevel.build(files, tmp_path, sources=srcs.get, texture=texture, images=images)
+    g, acc = read_glb(tmp_path / "97_test" / "97_test.glb")
+    node = {n["name"]: n for n in g["nodes"]}["props:97_test H"]
+    prims = g["meshes"][node["mesh"]]["primitives"]
+    assert len(prims) == 2
+    tex, plain = prims
+    assert "TEXCOORD_0" in tex["attributes"] and "TEXCOORD_0" not in plain["attributes"]
+    assert g["materials"][tex["material"]]["name"] == "wall" and "alphaMode" not in g["materials"][tex["material"]]
+    assert "baseColorTexture" not in g["materials"][plain["material"]]["pbrMetallicRoughness"]
+    assert g["accessors"][tex["indices"]]["count"] == 12 and g["accessors"][plain["indices"]]["count"] == 24
+    assert [i["mimeType"] for i in g["images"]].count("image/jpeg") == 2  # the ground picture and the wall's

@@ -70,12 +70,13 @@ def material_look(m, array: Callable[[str], list], image: Callable[[str, int], n
         idx = m.props.get("g_tilesIndex")
         idx = [int(i) for i in idx] if isinstance(idx, list) else list(range(len(layers)))
         pick = [layers[i] for i in idx if 0 <= i < len(layers)]
-        bimg = image(blend, 256)
+        bimg = image(blend, 512)
         od = m.props.get("ODMap")
-        oimg = image(od, 256) if isinstance(od, str) else None
+        oimg = image(od, 1024) if isinstance(od, str) else None
         op = m.props.get("g_overlayOpacity")
         if pick and bimg is not None:
-            return mapcolour.TileLook(pick, bimg, weather, oimg, op if isinstance(op, list) else None)
+            return mapcolour.TileLook(pick, bimg, weather, oimg, op if isinstance(op, list) else None,
+                                      m.props.get("g_tilesScale"))
         return None
     if "landscape" in (m.fx or "").lower() and m.diffuse:
         img = image(m.diffuse, 256)
@@ -99,6 +100,7 @@ class Install:
         self._looks: dict[tuple, mapcolour.TileLook | None] = {}
         self._layers: dict[str, list] = {}
         self._plants: dict[str, tuple] = {}
+        self._no_tex: set[str] = set()
 
     @property
     def build(self) -> str:
@@ -143,7 +145,8 @@ class Install:
     def _array(self, path: str) -> list:
         if path not in self._layers:
             try:
-                self._layers[path] = mapcolour.array_layers(self.pk.read(path), 64) if path in self.pk.files else []
+                # 256 px: enough for `TileLook.bake` (a layer repeats about ten times across a 1024 px picture).
+                self._layers[path] = mapcolour.array_layers(self.pk.read(path), 256) if path in self.pk.files else []
             except Exception:  # noqa: BLE001 - an unreadable array leaves the tile its mean colour
                 self._layers[path] = []
         return self._layers[path]
@@ -190,6 +193,42 @@ class Install:
                 img = None
             self._plants[path] = (box, mapplants.kind_colours(img, name))
         return self._plants[path]
+
+    def prop_texture(self, name: str, images: dict, tile_px: int = 1024, model_px: int = 512):
+        """The placed models' pictures for `mapprops.Builder.texture` on map `name`, filling `images`: an island
+        tile's material baked from its layers (`TileLook.bake`, `tile_px`), any other material's own base colour
+        (`model_px`; cut out where the material tests alpha)."""
+        from . import textures
+
+        looks = self.looks(name)
+        weather = self.weather(name)
+
+        def get(mfm: str, uv, f, up, y):
+            tl = looks(mfm)
+            key = f"tile {mfm} {weather.snow:.2f}" if tl is not None else f"model {mfm}"
+            if key in images:
+                return key
+            if key in self._no_tex:
+                return None
+            try:
+                if tl is not None:
+                    pic = tl.bake(uv, f, up, y, tile_px, maplevel.under_water)
+                    images[key] = (textures.encode(pic, False, 88), "image/jpeg", None, False)
+                    return key
+                m = self._textures().material(mfm)
+                img = self._textures().image(m.diffuse, model_px) if m is not None and m.diffuse else None
+                if img is None or m.glass:
+                    self._no_tex.add(key)
+                    return None
+                cut = m.cutoff if m.alpha_test and img.shape[-1] == 4 else None
+                images[key] = (textures.encode(img, cut is not None, 85),
+                               "image/png" if cut is not None else "image/jpeg", cut, m.double_sided)
+                return key
+            except Exception:  # noqa: BLE001 - a picture that cannot be made leaves the colour
+                self._no_tex.add(key)
+                return None
+
+        return get
 
     def plant_tree(self, path: str, name: str):
         """The game's tree of a kind: (`mapplants.TreeMesh`, atlas RGBA, atlas PNG) or None."""
@@ -256,7 +295,9 @@ class Install:
 
     def extract(self, name: str, out: Path, *, detail: str = "medium", source: str = "heat3d-wows-replay",
                 plants: bool = True, log: Callable[[str], None] = lambda _t: None) -> dict:
+        images: dict = {}  # the placed models' pictures, this map's (`prop_texture`)
         return maplevel.build(self.files(name), out, detail=detail, sources=self.sources(name), colour=self.colour,
                               source=source, look=self.looks(name), plant_box=self.plant_box,
                               plant_colours=self.plant_colours, plants=plants,
-                              plant_tree=self.plant_tree, log=log)
+                              plant_tree=self.plant_tree, texture=self.prop_texture(name, images),
+                              images=images, log=log)

@@ -48,6 +48,8 @@ class PropKind:
     height: float  # the tallest placement's height, glb units
     prefix: str = "props"
     rows: np.ndarray | None = None  # (n, 3, 4) float32: each placement's exact affine rows, glb frame
+    #: key -> (encoded image, mime type, cut-out cutoff or None, double sided) its textured shapes name
+    images: dict | None = None
 
     @property
     def count(self) -> int:
@@ -55,7 +57,7 @@ class PropKind:
 
     @property
     def triangles(self) -> list[int]:
-        return [int(len(s[1])) for s in self.lods]
+        return [int(len(s["f"] if isinstance(s, dict) else s[1])) for s in self.lods]
 
 
 def lod_chain(vis: assetsbin.Visual, geo: geometry.Geometry) -> list[tuple[float, list[str], int]]:
@@ -97,12 +99,14 @@ def pick_levels(chain: list, detail: str) -> list:
 def shape_of(vis: assetsbin.Visual, geo: geometry.Geometry, names: list[str],
              colour: Callable[[str], tuple[int, int, int]],
              look: Callable[[str], "mapcolour.TileLook | None"] | None,
-             bake: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+             bake: np.ndarray | None = None, parts: list | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """One level of a model as a shape in the glb frame's mirror of its own frame (see the module): vertices,
     triangles (counter-clockwise from outside), per-vertex colours (RGB bytes). `bake` (a row-vector 4x4 game matrix)
     places it instead, for a sheared placement. Island tile materials are coloured from their textures and the up
-    part of their normals, others take their material's colour."""
+    part of their normals, others take their material's colour. `parts`, when given, gets each render set's
+    (first face, faces, first vertex, vertices, material, texture coordinates or None)."""
     vs, fs, cs, tiles = [], [], [], []
+    nf = 0
     base = 0
     for rn in names:
         rs = vis.render_sets.get(rn)
@@ -120,9 +124,12 @@ def shape_of(vis: assetsbin.Visual, geo: geometry.Geometry, names: list[str],
         fs.append(idx + base)
         cs.append(np.tile(np.asarray(colour(rs.mfm), np.uint8), (len(pos), 1)))
         tl = look(rs.mfm) if look is not None and rs.mfm else None
-        uv = geo.uv(rs.vertices) if tl is not None else None
+        uv = geo.uv(rs.vertices) if tl is not None or parts is not None else None
         if tl is not None and uv is not None and len(uv) == len(pos):
             tiles.append((base, len(pos), tl, uv))
+        if parts is not None:
+            parts.append((nf, len(idx), base, len(pos), rs.mfm, uv if uv is not None and len(uv) == len(pos) else None))
+        nf += len(idx)
         base += len(pos)
     if not vs:
         return None
@@ -212,6 +219,11 @@ class Builder:
     detail: str = "medium"
     colour: Callable[[str], tuple[int, int, int]] = lambda _m: (140, 136, 128)
     look: Callable[[str], "mapcolour.TileLook | None"] | None = None
+    #: (material, uv, faces, up, height) -> the key of its picture in `images`, None for its colour only. The
+    #: arrays are the shape's part of that material (its finest level kept), so a tile's picture is baked once.
+    texture: Callable | None = None
+    #: key -> (encoded image, mime type, cut-out cutoff or None, double sided)
+    images: dict = field(default_factory=dict)
     groups: dict = field(default_factory=dict)  # path -> [family, vis, geo, [(a, t)], use look]
     baked: list = field(default_factory=list)  # (path, family, vis, geo, matrix, use look): mirrored ones
 
@@ -232,11 +244,33 @@ class Builder:
         chain = pick_levels(lod_chain(vis, geo), self.detail)
         shapes, dists = [], []
         for d, names, _n in chain:
-            s = shape_of(vis, geo, names, self.colour, self.look if tiles else None, bake)
+            parts: list | None = [] if self.texture is not None else None
+            s = shape_of(vis, geo, names, self.colour, self.look if tiles else None, bake, parts)
             if s is not None:
-                shapes.append(s)
+                shapes.append(self._textured(s, parts) if parts else s)
                 dists.append(d)
         return shapes, dists[:-1]
+
+    def _textured(self, s: tuple, parts: list):
+        """The shape as {v, f, c, uv, prims}: each render set a primitive (first face, faces, image key or None)
+        drawing its material's picture (`texture`); the plain tuple where no part has one."""
+        v, f, c = s
+        uv = np.full((len(v), 2), -1.0, np.float32)
+        prims = []
+        up = None
+        for f0, nfaces, v0, nv, mfm, puv in parts:
+            key = None
+            if puv is not None and mfm:
+                if up is None:
+                    up = mapcolour.vertex_normals_up(v, f)
+                sub = f[f0:f0 + nfaces] - v0
+                key = self.texture(mfm, puv, sub, up[v0:v0 + nv], v[v0:v0 + nv, 1])
+                if key is not None:
+                    uv[v0:v0 + nv] = puv
+            prims.append((f0, nfaces, key))
+        if not any(p[2] for p in prims):
+            return s
+        return {"v": v, "f": f, "c": c, "uv": uv, "prims": prims}
 
     def kinds(self) -> list[PropKind]:
         out = []
@@ -249,21 +283,31 @@ class Builder:
             q = np.array([x[0] for x in trs], np.float32)
             s = np.array([x[1] for x in trs], np.float32)
             rows = np.array([np.c_[p[0], p[1]] for p in places], np.float32)
-            h = max(placed_height(shapes[0][0], p[0]) for p in places)
-            out.append(PropKind(kind_name(path), family, shapes, dists or None, t, q, s, h, rows=rows))
+            h = max(placed_height(_v(shapes[0]), p[0]) for p in places)
+            out.append(PropKind(kind_name(path), family, shapes, dists or None, t, q, s, h, rows=rows,
+                                images=self._images_of(shapes)))
         for i, (path, family, vis, geo, matrix, tiles) in enumerate(self.baked):
             shapes, dists = self._shapes(vis, geo, tiles, matrix)
             if not shapes:
                 continue
             # The foot at the shape's lowest centre, so the viewer's patches know where it stands.
-            v0 = shapes[0][0]
+            v0 = _v(shapes[0])
             foot = np.array([(v0[:, 0].min() + v0[:, 0].max()) / 2, v0[:, 1].min(), (v0[:, 2].min() + v0[:, 2].max()) / 2],
                             np.float32)
-            shapes = [(v - foot, f, c) for v, f, c in shapes]
+            shapes = [{**sh, "v": sh["v"] - foot} if isinstance(sh, dict) else (sh[0] - foot, sh[1], sh[2])
+                      for sh in shapes]
             out.append(PropKind(f"{kind_name(path)} {i}", family, shapes, dists or None, foot[None, :],
                                 np.array([[0, 0, 0, 1]], np.float32), np.ones((1, 3), np.float32),
-                                float(shapes[0][0][:, 1].max())))
+                                float(_v(shapes[0])[:, 1].max()), images=self._images_of(shapes)))
         return out
+
+    def _images_of(self, shapes: list) -> dict | None:
+        keys = {p[2] for sh in shapes if isinstance(sh, dict) for p in sh["prims"] if p[2]}
+        return {k: self.images[k] for k in sorted(keys)} or None
+
+
+def _v(shape) -> np.ndarray:
+    return shape["v"] if isinstance(shape, dict) else shape[0]
 
 
 def kind_name(path: str) -> str:

@@ -107,8 +107,11 @@ class TileLook:
     (`ODMap`, the overlay) and how strongly each layer takes the overlay (`g_overlayOpacity`)."""
 
     def __init__(self, layers: list[np.ndarray], blend: np.ndarray, weather: Weather,
-                 overlay: np.ndarray | None = None, opacity: list | None = None):
+                 overlay: np.ndarray | None = None, opacity: list | None = None, scale: float | None = None):
         self.layers = np.array([mean_rgb(x) for x in layers], np.float32).reshape(-1, 3)
+        #: The layers' own pictures (RGB) and how often they repeat across the tile (`g_tilesScale`), for `bake`.
+        self.textures = [np.asarray(x, np.uint8)[..., :3] for x in layers]
+        self.scale = float(scale) if isinstance(scale, (int, float)) and scale > 0 else 8.0
         b = np.asarray(blend, np.float32)
         self.blend = b[..., :4] / 255.0 if b.ndim == 3 else np.zeros((1, 1, 4), np.float32)
         self.overlay = None if overlay is None else np.asarray(overlay, np.float32)[..., :3]
@@ -151,6 +154,86 @@ class TileLook:
             cover = np.clip((np.asarray(up, np.float32) - 0.35) / 0.4, 0, 1) * min(1.0, self.weather.snow * 1.5)
             rgb = rgb + (np.asarray(self.weather.snow_colour, np.float32) - rgb) * cover[:, None]
         return np.clip(rgb, 0, 255).astype(np.uint8)
+
+
+    def bake(self, uv: np.ndarray, f: np.ndarray, up: np.ndarray, y: np.ndarray, side: int = 1024,
+             under_water=None) -> np.ndarray:
+        """The material's picture on its texture coordinates, (side, side, 3) bytes, as the game paints it: each
+        layer's own picture repeating `scale` times across the tile, mixed by the weight image with the tile's colour
+        map as `colour` mixes their means; then snow on texels whose face looks up and, with `under_water(rgb, y)`,
+        the sea floor's colour below the sea. `uv`, `up` and `y` are per vertex of the mesh `f` (its finest level):
+        the faces are drawn into texture space to know each texel's up part and height."""
+        n = side * side
+        g = (np.arange(side, dtype=np.float32) + 0.5) / side
+        uu, vv = np.meshgrid(g, g)
+        tuv = np.stack([uu.ravel(), vv.ravel()], 1)
+        wt = self.weights(tuv)
+        k = min(4, len(self.layers), len(self.textures))
+        lay = []
+        for i in range(k):
+            t = self.textures[i]
+            if t.ndim != 3 or not t.size:
+                lay.append(np.tile(self.layers[i], (n, 1)))
+                continue
+            th, tw = t.shape[:2]
+            fu = np.mod(tuv[:, 0] * self.scale, 1.0)
+            fv = np.mod(tuv[:, 1] * self.scale, 1.0)
+            lay.append(t[np.minimum((fv * th).astype(np.int64), th - 1),
+                         np.minimum((fu * tw).astype(np.int64), tw - 1)].astype(np.float32))
+        if self.overlay is not None:
+            od = self._at(self.overlay, tuv)
+            rgb = od * (1 - wt[:, :k].sum(1, keepdims=True))
+            for i in range(k):
+                rgb = rgb + wt[:, i:i + 1] * (lay[i] + (od - lay[i]) * self.opacity[i])
+        else:
+            s = wt[:, :k].sum(1, keepdims=True)
+            mix = sum(wt[:, i:i + 1] * lay[i] for i in range(k)) if k else np.zeros((n, 3), np.float32)
+            mean = np.mean(lay, 0) if k else np.full((n, 3), 128.0, np.float32)
+            rgb = np.where(s > 1e-4, mix / np.maximum(s, 1e-4), mean)
+        tex_up, tex_y = uv_raster(uv, f, np.stack([up, y], 1).astype(np.float32), side, fill=(1.0, 1e9))
+        if self.weather.snow > 0:
+            cover = np.clip((tex_up.ravel() - 0.35) / 0.4, 0, 1) * min(1.0, self.weather.snow * 1.5)
+            rgb = rgb + (np.asarray(self.weather.snow_colour, np.float32) - rgb) * cover[:, None]
+        rgb = np.clip(rgb, 0, 255).astype(np.uint8)
+        if under_water is not None:
+            rgb = under_water(rgb, tex_y.ravel())
+        return rgb.reshape(side, side, 3)
+
+
+def uv_raster(uv: np.ndarray, f: np.ndarray, values: np.ndarray, side: int, fill=None) -> list[np.ndarray]:
+    """Per-vertex values (n, k) drawn over the mesh's faces into texture space (side x side, row 0 at v = 0, a
+    face outside 0..1 moved in by whole repeats): one (side, side) picture per value, `fill[k]` (default 0) where
+    no face lies."""
+    k = values.shape[1]
+    out = np.zeros((k, side, side), np.float32)
+    if fill is not None:
+        out[:] = np.asarray(fill, np.float32)[:, None, None]
+    U = np.nan_to_num(np.asarray(uv, np.float64))
+    for t in np.asarray(f, np.int64):
+        tu = U[t]
+        # A face outside 0..1 is drawn where it repeats into the picture (by its lowest corner's whole part).
+        p = (tu - np.floor(tu.min(0) + 1e-9)) * side - 0.5
+        if np.ptp(p[:, 0]) > side or np.ptp(p[:, 1]) > side:
+            continue
+        lo = np.maximum(np.floor(p.min(0)).astype(int), 0)
+        hi = np.minimum(np.ceil(p.max(0)).astype(int), side - 1)
+        if (hi < lo).any():
+            continue
+        xs, ys = np.meshgrid(np.arange(lo[0], hi[0] + 1), np.arange(lo[1], hi[1] + 1))
+        a, b, c = p
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-12:
+            continue
+        l0 = ((b[1] - c[1]) * (xs - c[0]) + (c[0] - b[0]) * (ys - c[1])) / d
+        l1 = ((c[1] - a[1]) * (xs - c[0]) + (a[0] - c[0]) * (ys - c[1])) / d
+        l2 = 1 - l0 - l1
+        inside = (l0 >= -0.02) & (l1 >= -0.02) & (l2 >= -0.02)
+        if not inside.any():
+            continue
+        vals = values[t]
+        for j in range(k):
+            out[j, ys[inside], xs[inside]] = (l0 * vals[0, j] + l1 * vals[1, j] + l2 * vals[2, j])[inside]
+    return list(out)
 
 
 def vertex_normals_up(v: np.ndarray, f: np.ndarray) -> np.ndarray:

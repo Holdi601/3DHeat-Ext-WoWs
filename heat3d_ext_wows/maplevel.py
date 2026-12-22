@@ -377,30 +377,41 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict,
                                                              "material": mat, "mode": 4}]})
         nodes.append({"name": part["name"], "mesh": len(meshes) - 1})
 
-    # The plants' images (`PlantKind.images`: key -> PNG with alpha), each one texture and one cut-out material.
-    cutouts: dict[str, int] = {}
+    # The kinds' images (`PlantKind.images` / `PropKind.images`: key -> a PNG with alpha, drawn cut out, or
+    # (encoded image, mime type, cut-out cutoff or None, double sided)), each once: one texture and one material.
+    textured: dict[str, int] = {}
 
-    def cutout(key: str, png: bytes) -> int:
-        if key not in cutouts:
-            iv = b.add(png, 0)
+    def material_for(key: str, entry) -> int:
+        if key not in textured:
+            data, mime, cutoff, double = (entry, "image/png", 0.5, True) if isinstance(entry, bytes) else entry
+            iv = b.add(data, 0)
             b.views[iv].pop("target", None)
-            images.append({"bufferView": iv, "mimeType": "image/png"})
+            images.append({"bufferView": iv, "mimeType": mime})
             textures.append({"source": len(images) - 1, "sampler": 0})
-            materials.append({"name": f"plant {key}", "pbrMetallicRoughness": {
-                "baseColorTexture": {"index": len(textures) - 1}, "metallicFactor": 0.0, "roughnessFactor": 1.0},
-                "alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
-            cutouts[key] = len(materials) - 1
-        return cutouts[key]
+            mat = {"name": key, "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": len(textures) - 1}, "metallicFactor": 0.0, "roughnessFactor": 1.0}}
+            if cutoff is not None:
+                mat.update(alphaMode="MASK", alphaCutoff=float(cutoff))
+            if double:
+                mat["doubleSided"] = True
+            materials.append(mat)
+            textured[key] = len(materials) - 1
+        return textured[key]
 
     def shape_mesh(name: str, shape, pngs: dict | None = None) -> int:
-        """A shape as a mesh: (v, f, colour bytes), or a dict {v, f, c, n?, uv?, image?} whose `image` names one
-        of `pngs` (a textured, cut-out shape: the game's trees)."""
+        """A shape as a mesh: (v, f, colour bytes), or a dict {v, f, c, n?, uv?, image?, prims?}: `image` names
+        one of `pngs` the whole shape draws (the game's trees); `prims` [(first face, faces, key or None)] splits
+        it into primitives, each drawing its key's picture or its vertex colours (the placed models' materials)."""
         tex = None
+        prims = None
         if isinstance(shape, dict):
             v, f, c = shape["v"], shape["f"], shape["c"]
             n = shape.get("n")
             if shape.get("uv") is not None and pngs and shape.get("image") in pngs:
-                tex = (np.ascontiguousarray(shape["uv"], np.float32), cutout(shape["image"], pngs[shape["image"]]))
+                tex = (np.ascontiguousarray(shape["uv"], np.float32), material_for(shape["image"], pngs[shape["image"]]))
+            elif shape.get("uv") is not None and shape.get("prims") and pngs:
+                prims = shape["prims"]
+                tex = (np.ascontiguousarray(shape["uv"], np.float32), None)
         else:
             v, f, c = shape
             n = None
@@ -420,11 +431,21 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict,
             attrs["TEXCOORD_0"] = len(b.accessors) - 1
         # Short indices where they fit (every placed model's level, nearly), long ones otherwise.
         short = len(v) < 65536
-        fi = np.ascontiguousarray(f, np.uint16 if short else np.uint32).reshape(-1)
-        b.accessors.append({"bufferView": b.add(fi.tobytes(), 34963), "componentType": 5123 if short else 5125,
-                            "count": len(fi), "type": "SCALAR"})
-        meshes.append({"name": name, "primitives": [{"attributes": attrs, "indices": len(b.accessors) - 1,
-                                                     "material": plain if tex is None else tex[1], "mode": 4}]})
+        f = np.asarray(f)
+        pieces = [(0, len(f), None if tex is None else tex[1])] if prims is None else \
+            [(f0, nf, None if key is None or key not in pngs else material_for(key, pngs[key])) for f0, nf, key in prims]
+        out = []
+        for f0, nf, mat in pieces:
+            if nf <= 0:
+                continue
+            fi = np.ascontiguousarray(f[f0:f0 + nf], np.uint16 if short else np.uint32).reshape(-1)
+            b.accessors.append({"bufferView": b.add(fi.tobytes(), 34963), "componentType": 5123 if short else 5125,
+                                "count": len(fi), "type": "SCALAR"})
+            pa = attrs if mat is not None or "TEXCOORD_0" not in attrs else \
+                {k: x for k, x in attrs.items() if k != "TEXCOORD_0"}
+            out.append({"attributes": pa, "indices": len(b.accessors) - 1,
+                        "material": plain if mat is None else mat, "mode": 4})
+        meshes.append({"name": name, "primitives": out})
         return len(meshes) - 1
 
     for pk in plants or []:
@@ -558,12 +579,14 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
           plant_box: Callable[[str], tuple | None] | None = None,
           plant_colours: Callable[[str, str], tuple] | None = None, plants: bool = True,
           plant_tree: Callable[[str, str], tuple | None] | None = None,
+          texture: Callable | None = None, images: dict | None = None,
           log: Callable[[str], None] = lambda _t: None) -> dict:
     """Writes `<out>/<map>/<map>.glb`, `<map>.json` and `<map>_minimap.png`; returns the JSON document.
     `sources(id)` gives a placed model's visual and geometry (None: not drawn); `look(mfm)` an island tile
     material's colours (None: not a tile); `plant_box(stsdk)` and `plant_colours(stsdk, kind)` a plant kind's size
     and (leaves, trunk) colours, `plant_tree(stsdk, kind)` the game's tree (`mapplants.plant_kinds`' `tree_of`);
-    `plants=False` leaves the trees out."""
+    `plants=False` leaves the trees out. `texture` and `images` are `mapprops.Builder`'s: the placed models'
+    pictures (island tiles baked from their layers, others their material's own)."""
     t0 = time.time()
     step, budget, tile_budget, side = DETAIL[detail]
     settings = space.read_settings(files.settings)
@@ -582,7 +605,8 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
 
     t = time.time()
     groups = {"rocks": Group(), "buildings": Group()}
-    props = mapprops.Builder(detail, colour or (lambda _m: (140, 136, 128)), look)
+    props = mapprops.Builder(detail, colour or (lambda _m: (140, 136, 128)), look, texture,
+                             images if images is not None else {})
     families: dict[str, int] = {}
     left_out: dict[str, int] = {}
     unknown = 0
