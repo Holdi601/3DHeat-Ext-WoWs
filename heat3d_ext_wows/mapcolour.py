@@ -41,7 +41,9 @@ def array_layers(data: bytes, side: int = 64) -> list[np.ndarray]:
     if data[84:88] != b"DX10":
         im = Image.open(io.BytesIO(data))
         im.load()
-        return [np.asarray(im.convert("RGBA").resize((min(side, im.size[0]), min(side, im.size[1])), Image.BOX))]
+        from .textures import resize_bands
+
+        return [np.asarray(resize_bands(im.convert("RGBA"), (min(side, im.size[0]), min(side, im.size[1]))))]
     fmt, _dim, _misc, count, _misc2 = struct.unpack_from("<5I", data, 128)
     bs, pb = _BLOCK.get(fmt), _PIXEL.get(fmt)
     if (bs is None and pb is None) or count < 1:

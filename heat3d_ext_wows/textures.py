@@ -40,6 +40,17 @@ _SIZES = {BOOL: (1, "<?"), INT: (4, "<i"), UINT: (4, "<I"), FLOAT: (4, "<f"), TE
           VEC2: (8, "<2f"), VEC3: (12, "<3f"), VEC4: (16, "<4f")}
 
 
+def resize_bands(im, size: tuple[int, int]):
+    """An RGBA image resized channel by channel (box filter). Pillow weights an RGBA image's colour by its alpha
+    when it resizes, so where alpha is 0 the colour came out black: wrong for pictures whose alpha is data, such
+    as a ground tile's weight picture (its fourth layer's weight)."""
+    from PIL import Image
+
+    if im.mode != "RGBA":
+        return im.resize(size, Image.BOX)
+    return Image.merge("RGBA", [band.resize(size, Image.BOX) for band in im.split()])
+
+
 @dataclass
 class Material:
     path: str
@@ -190,7 +201,7 @@ class Textures:
                 im = im.convert("RGBA")
                 if max(im.size) > side:
                     f = side / max(im.size)
-                    im = im.resize((max(1, round(im.size[0] * f)), max(1, round(im.size[1] * f))), Image.BOX)
+                    im = resize_bands(im, (max(1, round(im.size[0] * f)), max(1, round(im.size[1] * f))))
                 img = np.asarray(im, np.uint8)
         except Exception as e:  # noqa: BLE001 - an unreadable texture leaves the material its colour only
             self.failed[path] = f"{type(e).__name__}: {e}"

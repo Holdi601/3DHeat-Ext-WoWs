@@ -10,6 +10,8 @@
   layer's texture repeating as in the game, blend weights, overlay, snow on upward faces, sea-floor fade below the
   water line); other models carry their diffuse textures (alpha-tested ones as cut-outs). One glTF primitive per
   material. A map grows by about a fifth.
+- Textures shrunk for a map are shrunk channel by channel: Pillow weighted an RGBA picture's colour by its alpha,
+  which blackened a ground tile's weight picture wherever its fourth layer's weight (alpha) is 0.
 
 ## 0.14.0
 

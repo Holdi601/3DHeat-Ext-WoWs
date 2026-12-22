@@ -413,3 +413,14 @@ def test_level_trees_in_the_game_shape_textured_with_three_levels(tmp_path):
     assert np.allclose(v[:, 2], -pos[:, 2] * mapplants.UNIT, atol=1e-3)  # the glb frame's mirror
     pngs = [i for i in g["images"] if i["mimeType"] == "image/png"]
     assert len(pngs) == 2  # the atlas and the billboard's picture, each once
+
+
+def test_a_weight_picture_keeps_its_colours_where_its_alpha_is_zero():
+    from PIL import Image
+
+    from heat3d_ext_wows.textures import resize_bands
+
+    w = np.zeros((8, 8, 4), np.uint8)
+    w[..., 0] = 255  # all first layer, the fourth layer's weight (alpha) 0
+    got = np.asarray(resize_bands(Image.fromarray(w, "RGBA"), (4, 4)))
+    assert (got[..., 0] == 255).all() and (got[..., 3] == 0).all()
