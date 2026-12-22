@@ -6,16 +6,28 @@ trees; at 0x20 each kind's (first tree, count); the names as (u64 length, u64 of
 kinds' SpeedTree files (`content/location/speedtree/<Kind>/<Kind>.stsdk`); each tree 16 bytes: x y z (game frame)
 and two half floats, the low one its size, the high one its turn about the up axis (radians).
 
-The SpeedTree files' meshes are not read: each kind is drawn as a built shape of its family (conifer, broad-leaved
-tree, palm, bush, cactus) at the kind's own size - the bounding box the `.stsdk` file stores at byte 199 (six
-floats: min x y z, max x y z) - in the kind's own colours (the mean of its albedo atlas `<Kind>_spt_a.dds`: the
-leaves from its brighter opaque pixels, the trunk from the darker ones). A kind's size times a tree's size times
-`UNIT` is its height in game units (measured against the map's houses and cars, which the game places at 1:1).
+Each kind is drawn in three shapes, finest first (`tree_lods`):
+
+1. the game's own tree: the `.stsdk` file's mesh (`read_stsdk`: one vertex stream "Primary" of 40 bytes a vertex -
+   half4 position + texture u, half4 normal + texture v, half4 tangent + ambient occlusion, half4 branch, ubyte4
+   wind, ubyte4 colour - then u16/u32 triangles; most kinds hold one level, a few several, the first is the finest)
+   with its albedo atlas `<Kind>_spt_a.dds` (alpha = the leaf cards' cut-out), drawn with `alphaMode` MASK;
+2. the same tree thinned: its bark whole, about a third of its leaf cards, each grown about its middle so the crown
+   keeps its fullness (what SpeedTree's own lower levels do);
+3. a built shape of its family (conifer, broad-leaved tree, palm, bush, cactus) at the kind's own size in the kind's
+   own colours (the atlas' brighter opaque pixels for the leaves, the darker ones for the trunk): far off, and the
+   whole tree where the file has no mesh.
+
+The kind's size is the bounding box the `.stsdk` file stores at byte 199 (six floats: min x y z, max x y z). A
+kind's size times a tree's size times `UNIT` is its height in game units (measured against the map's houses and
+cars, which the game places at 1:1). The switch distances (`extras.lodDistances`) are where the tree is
+`FULL_PX` and `THIN_PX` pixels tall on the reference screen (1080 px, 60 degrees).
 """
 
 from __future__ import annotations
 
 import math
+import re
 import struct
 from dataclasses import dataclass, field
 
@@ -25,6 +37,18 @@ import numpy as np
 UNIT = 0.1
 #: Where `.stsdk` files keep their bounding box.
 BBOX_AT = 199
+#: Bytes a vertex in a `.stsdk` "Primary" stream.
+STRIDE = 40
+#: The reference screen's focal length in pixels (1080 px high, 60 degrees): where `lodDistances` hold.
+FOCAL_PX = 540 / math.tan(math.pi / 6)
+#: A tree is drawn whole while at least this many pixels tall, thinned down to `THIN_PX`, then as its built shape.
+FULL_PX = 110.0
+THIN_PX = 40.0
+#: The thinned tree keeps this share of its leaf cards, each grown by `THIN_GROW` about its middle.
+THIN_KEEP = 0.35
+THIN_GROW = 1.45
+#: The atlas' longest side in the level (its `.dds` is 512 px for most kinds; finer mips are `.dd0`).
+ATLAS_PX = 512
 
 
 @dataclass
@@ -90,6 +114,230 @@ def stsdk_box(data: bytes | None) -> tuple[np.ndarray, np.ndarray] | None:
     if not np.all(np.isfinite(b)) or not np.all(hi > lo) or hi[1] - lo[1] > 5000:
         return None
     return lo, hi
+
+
+@dataclass
+class TreeMesh:
+    """A `.stsdk` file's finest mesh in SpeedTree units (y up): positions, normals, texture coordinates (top-left
+    origin, as glTF's), ambient occlusion and triangles."""
+
+    v: np.ndarray  # (n, 3) float32
+    n: np.ndarray  # (n, 3) float32
+    uv: np.ndarray  # (n, 2) float32
+    ao: np.ndarray  # (n,) float32
+    f: np.ndarray  # (m, 3) int64
+
+
+_STRIDE_AT = re.compile(rb"(?=.{4}\x28\x00\x00\x00)", re.S)
+
+
+def stsdk_streams(data: bytes) -> list[tuple[int, int, int, int]]:
+    """Every vertex block of a `.stsdk` file, in file order: (offset, vertices, index count, index size). A block is
+    u32 vertices, u32 `STRIDE`, the vertices, u32 index count, u32 index size (2 or 4), the indices; it is taken
+    only where every index lies below its vertex count."""
+    out: list[tuple[int, int, int, int]] = []
+    start = max(data.find(b"SpeedTreeVertexPacker"), 0)
+    nxt = 0
+    for m in _STRIDE_AT.finditer(data, start):
+        p = m.start()
+        if p < nxt or p + 16 > len(data):
+            continue
+        n = struct.unpack_from("<I", data, p)[0]
+        if not 3 <= n < 2_000_000 or p + 16 + n * STRIDE > len(data):
+            continue
+        ic, isz = struct.unpack_from("<II", data, p + 8 + n * STRIDE)
+        end = p + 16 + n * STRIDE + ic * isz
+        if isz not in (2, 4) or ic < 3 or ic % 3 or end > len(data):
+            continue
+        idx = np.frombuffer(data, "<u2" if isz == 2 else "<u4", ic, p + 16 + n * STRIDE)
+        if int(idx.max()) >= n:
+            continue
+        out.append((p, n, ic, isz))
+        nxt = end
+    return out
+
+
+def read_stsdk(data: bytes | None) -> TreeMesh | None:
+    """The finest mesh of a `.stsdk` file (its first vertex block), or None where there is none."""
+    if not data or not data.startswith(b"SpeedTreeSDK"):
+        return None
+    blocks = stsdk_streams(data)
+    if not blocks:
+        return None
+    p, n, ic, isz = blocks[0]
+    raw = np.frombuffer(data, np.uint8, n * STRIDE, p + 8).reshape(n, STRIDE)
+    half = raw[:, :24].copy().view("<f2").astype(np.float32).reshape(n, 3, 4)
+    pos, nrm, tan = half[:, 0], half[:, 1], half[:, 2]
+    f = np.frombuffer(data, "<u2" if isz == 2 else "<u4", ic, p + 16 + n * STRIDE).astype(np.int64).reshape(-1, 3)
+    v = np.ascontiguousarray(pos[:, :3])
+    if not np.isfinite(v).all():
+        return None
+    ln = np.linalg.norm(nrm[:, :3], axis=1, keepdims=True)
+    nn = np.where(ln > 1e-6, nrm[:, :3] / np.maximum(ln, 1e-6), [0.0, 1.0, 0.0]).astype(np.float32)
+    uv = np.nan_to_num(np.stack([pos[:, 3], nrm[:, 3]], 1)).astype(np.float32)
+    ao = np.clip(np.nan_to_num(tan[:, 3], nan=1.0), 0, 1).astype(np.float32)
+    return TreeMesh(v, nn, uv, ao, f)
+
+
+def _components(f: np.ndarray, n: int) -> np.ndarray:
+    """Each triangle's connected piece (triangles sharing a vertex), numbered from 0."""
+    parent = np.arange(n)
+
+    def root(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b, c in f:
+        ra, rb, rc = root(a), root(b), root(c)
+        r = min(ra, rb, rc)
+        parent[ra] = parent[rb] = parent[rc] = r
+    roots = np.array([root(x) for x in range(n)])
+    _, comp = np.unique(roots[f[:, 0]], return_inverse=True)
+    return comp
+
+
+def alpha_at(img: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    """The atlas' alpha (0..1) at texture coordinates (wrapped), nearest texel."""
+    h, w = img.shape[:2]
+    u = np.mod(uv[:, 0], 1.0)
+    v = np.mod(uv[:, 1], 1.0)
+    a = img[np.minimum((v * h).astype(np.int64), h - 1), np.minimum((u * w).astype(np.int64), w - 1)]
+    return a[..., 3].astype(np.float32) / 255.0 if img.shape[-1] == 4 else np.ones(len(uv), np.float32)
+
+
+def thin(mesh: TreeMesh, atlas: np.ndarray | None, keep: float = THIN_KEEP, grow: float = THIN_GROW) -> TreeMesh:
+    """The tree with fewer leaf cards: pieces whose texture is partly cut out (the cards; bark is opaque) are kept
+    about one in `1/keep`, each grown by `grow` about its middle; the opaque pieces (trunk, branches) all stay."""
+    comp = _components(mesh.f, len(mesh.v))
+    k = int(comp.max()) + 1 if len(comp) else 0
+    if atlas is not None and atlas.ndim == 3 and atlas.shape[-1] == 4:
+        cen = mesh.uv[mesh.f].mean(1)
+        a = alpha_at(atlas, (mesh.uv[mesh.f] * 0.5 + cen[:, None, :] * 0.5).reshape(-1, 2)).reshape(-1, 3).mean(1)
+        opaque = np.bincount(comp, a, k) / np.maximum(np.bincount(comp, minlength=k), 1) > 0.97
+    else:
+        opaque = np.zeros(k, bool)
+    # A fixed spread (golden ratio), so a kind thins the same way in every map.
+    pick = (np.mod(np.arange(k) * 0.6180339887, 1.0) < keep) | opaque
+    tri = pick[comp]
+    f = mesh.f[tri]
+    v = mesh.v.copy()
+    used = np.unique(f)
+    for c in np.flatnonzero(pick & ~opaque):
+        vs = np.unique(mesh.f[comp == c])
+        mid = v[vs].mean(0)
+        v[vs] = mid + (v[vs] - mid) * grow
+    remap = -np.ones(len(v), np.int64)
+    remap[used] = np.arange(len(used))
+    return TreeMesh(v[used], mesh.n[used], mesh.uv[used], mesh.ao[used], remap[f])
+
+
+def tree_shape(mesh: TreeMesh, atlas: np.ndarray | None, image: str, fallback) -> dict:
+    """A tree mesh as a textured shape in game units, the glb frame's mirror of its own (z negated, faces turned
+    back): {v, f, c, n, uv, image}; `c` the atlas' colour at each vertex (opaque texels), `fallback` without one."""
+    v = mesh.v.astype(np.float64) * UNIT
+    v[:, 2] = -v[:, 2]
+    nn = mesh.n.copy()
+    nn[:, 2] = -nn[:, 2]
+    f = mesh.f[:, ::-1].copy()
+    if atlas is not None and atlas.ndim == 3 and atlas.size:
+        h, w = atlas.shape[:2]
+        u = np.mod(mesh.uv[:, 0], 1.0)
+        vv = np.mod(mesh.uv[:, 1], 1.0)
+        c = atlas[np.minimum((vv * h).astype(np.int64), h - 1), np.minimum((u * w).astype(np.int64), w - 1), :3]
+    else:
+        c = np.tile(np.asarray(fallback, np.uint8), (len(v), 1))
+    shade = (0.55 + 0.45 * mesh.ao)[:, None]
+    c = np.clip(c.astype(np.float32) * shade, 0, 255).astype(np.uint8)
+    return {"v": v.astype(np.float32), "f": f, "c": c, "n": nn.astype(np.float32), "uv": mesh.uv, "image": image}
+
+
+#: The billboard picture's width in pixels (its height follows the tree's).
+BILLBOARD_PX = 128
+
+
+def billboard_image(mesh: TreeMesh, atlas: np.ndarray, px: int = BILLBOARD_PX) -> tuple[np.ndarray, tuple]:
+    """A picture of the tree seen from the side (along its z axis, orthographic): RGBA, alpha 255 where the tree
+    is, and the box it shows (x0, x1, y0, y1, SpeedTree units). Triangles are painted farthest first, each texel of
+    the atlas at its pixel; cut-out texels leave what lies behind."""
+    v = mesh.v
+    x0, x1 = float(v[:, 0].min()), float(v[:, 0].max())
+    y0, y1 = float(v[:, 1].min()), float(v[:, 1].max())
+    w = px
+    h = int(min(4 * px, max(16, round(px * (y1 - y0) / max(x1 - x0, 1e-6)))))
+    out = np.zeros((h, w, 4), np.uint8)
+    sx = (w - 1) / max(x1 - x0, 1e-6)
+    sy = (h - 1) / max(y1 - y0, 1e-6)
+    P = np.stack([(v[:, 0] - x0) * sx, (y1 - v[:, 1]) * sy], 1)
+    ah, aw = atlas.shape[:2]
+    order = np.argsort(-mesh.v[mesh.f].mean(1)[:, 2])  # farthest (largest z) first, the viewer at -z
+    for t in mesh.f[order]:
+        p = P[t]
+        lo = np.floor(p.min(0)).astype(int)
+        hi = np.ceil(p.max(0)).astype(int)
+        lo = np.maximum(lo, 0)
+        hi = np.minimum(hi, [w - 1, h - 1])
+        if (hi < lo).any():
+            continue
+        xs, ys = np.meshgrid(np.arange(lo[0], hi[0] + 1) + 0.5, np.arange(lo[1], hi[1] + 1) + 0.5)
+        a, b, c = p
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-9:
+            continue
+        l0 = ((b[1] - c[1]) * (xs - c[0]) + (c[0] - b[0]) * (ys - c[1])) / d
+        l1 = ((c[1] - a[1]) * (xs - c[0]) + (a[0] - c[0]) * (ys - c[1])) / d
+        l2 = 1 - l0 - l1
+        inside = (l0 >= -1e-3) & (l1 >= -1e-3) & (l2 >= -1e-3)
+        if not inside.any():
+            continue
+        uv = mesh.uv[t]
+        u = l0 * uv[0, 0] + l1 * uv[1, 0] + l2 * uv[2, 0]
+        vv = l0 * uv[0, 1] + l1 * uv[1, 1] + l2 * uv[2, 1]
+        tx = np.minimum((np.mod(u, 1.0) * aw).astype(np.int64), aw - 1)
+        ty = np.minimum((np.mod(vv, 1.0) * ah).astype(np.int64), ah - 1)
+        texel = atlas[ty, tx]
+        ok = inside & (texel[..., 3] >= 128)
+        if not ok.any():
+            continue
+        oy = ys[ok].astype(int)
+        ox = xs[ok].astype(int)
+        out[oy, ox, :3] = texel[ok][:, :3]
+        out[oy, ox, 3] = 255
+    return out, (x0, x1, y0, y1)
+
+
+def billboard_shape(box: tuple, image: str, colour) -> dict:
+    """Two crossed upright quads the size of the tree's side view (`billboard_image`'s box), textured with it
+    (texture coordinates 0..1 exactly), in game units in the glb frame; seen from both sides (the material is
+    double sided)."""
+    x0, x1, y0, y1 = (float(b) * UNIT for b in box)
+    v = np.array([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0],
+                  [0, y0, x0], [0, y0, x1], [0, y1, x1], [0, y1, x0]], np.float32)
+    uv = np.array([[0, 1], [1, 1], [1, 0], [0, 0]] * 2, np.float32)
+    f = np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]], np.int64)
+    n = np.array([[0, 0, 1]] * 4 + [[1, 0, 0]] * 4, np.float32)
+    c = np.tile(np.asarray(colour, np.uint8), (8, 1))
+    return {"v": v, "f": f, "c": c, "n": n, "uv": uv, "image": image}
+
+
+def tree_lods(mesh: TreeMesh | None, atlas: np.ndarray | None, image: str, far: tuple, height: float,
+              leaves, billboard: str | None = None) -> tuple[list, list[float] | None, list[str], np.ndarray | None]:
+    """A kind's shapes finest first, the distances up to which each but the last is drawn, their names
+    (`extras.levels`) and the billboard's picture: the game's tree, thinned, then two crossed quads with its picture
+    (named `billboard`, the key of the picture); the built `far` shape where there is no atlas, only `far` without
+    a mesh."""
+    if mesh is None or not len(mesh.f):
+        return [far], None, ["built"], None
+    full = tree_shape(mesh, atlas, image, leaves)
+    lean = tree_shape(thin(mesh, atlas), atlas, image, leaves)
+    h = max(height, 1e-3)
+    dists = [h * FOCAL_PX / FULL_PX, h * FOCAL_PX / THIN_PX]
+    if atlas is None or billboard is None:
+        return [full, lean, far], dists, ["speedtree", "speedtree thinned", "built"], None
+    pic, box = billboard_image(mesh, atlas)
+    last = billboard_shape(box, billboard, leaves)
+    return [full, lean, last], dists, ["speedtree", "speedtree thinned", "billboard"], pic
 
 
 def family(name: str) -> str:
@@ -244,6 +492,12 @@ class PlantKind:
     rotation: np.ndarray  # (n, 4) int16 normalised quaternions
     scale: np.ndarray  # (n,) float32
     height: float  # the tallest tree's height, glb units
+    #: The shapes finest first when the kind has the game's own tree (`tree_lods`), else None (near, far).
+    lods: list | None = None
+    lod_distances: list[float] | None = None
+    levels: list[str] | None = None
+    #: image key -> encoded PNG (with alpha) the textured shapes name.
+    images: dict | None = None
 
     @property
     def count(self) -> int:
@@ -259,10 +513,22 @@ def quaternions(turn_game: np.ndarray) -> np.ndarray:
     return np.round(q * 32767).astype(np.int16)
 
 
-def plant_kinds(forest: Forest, box_of, colours_of, keep=None) -> tuple[list[PlantKind], dict]:
+def encode_png(img: np.ndarray) -> bytes:
+    """RGBA bytes as PNG."""
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.fromarray(np.ascontiguousarray(img), "RGBA").save(out, "PNG", compress_level=6)
+    return out.getvalue()
+
+
+def plant_kinds(forest: Forest, box_of, colours_of, keep=None, tree_of=None) -> tuple[list[PlantKind], dict]:
     """The forest's kinds as PlantKinds. `box_of(path)` gives a kind's (min, max) in SpeedTree units or None,
-    `colours_of(path, name)` its (leaves, trunk) colours; `keep(xyz)` says which trees (game frame) stay. Returns
-    the kinds and what was left out {reason: trees}."""
+    `colours_of(path, name)` its (leaves, trunk) colours; `keep(xyz)` says which trees (game frame) stay;
+    `tree_of(path, name)` the game's tree: (TreeMesh, atlas RGBA, atlas PNG bytes) or None (built shapes only).
+    Returns the kinds and what was left out {reason: trees}."""
     out, left = [], {}
     for k in forest.kinds:
         if not k.count:
@@ -291,6 +557,16 @@ def plant_kinds(forest: Forest, box_of, colours_of, keep=None) -> tuple[list[Pla
         leaves, trunk = colours_of(k.path, k.name)
         near, far = shapes(fam, height, radius, leaves, trunk)
         t = np.stack([xyz[:, 0], xyz[:, 1], -xyz[:, 2]], 1).astype(np.float32)
-        out.append(PlantKind(k.name or "tree", fam, near, far, t, quaternions(turn), size.astype(np.float32),
-                             float(height * size.max())))
+        pk = PlantKind(k.name or "tree", fam, near, far, t, quaternions(turn), size.astype(np.float32),
+                       float(height * size.max()))
+        got = tree_of(k.path, k.name) if tree_of is not None and k.path else None
+        if got is not None:
+            mesh, atlas, png = got
+            key = k.name or k.path
+            lods, dists, levels, pic = tree_lods(mesh, atlas, key, far, height, leaves, f"{key} billboard")
+            if len(lods) > 1:
+                pk.lods, pk.lod_distances, pk.levels, pk.images = lods, dists, levels, {key: png}
+                if pic is not None:
+                    pk.images[f"{key} billboard"] = encode_png(pic)
+        out.append(pk)
     return out, left

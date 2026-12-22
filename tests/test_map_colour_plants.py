@@ -295,3 +295,121 @@ def test_level_has_instanced_plants_and_painted_islands(tmp_path):
     g2, _ = read_glb(tmp_path / "b" / "99_test" / "99_test.glb")
     assert doc2["parts"]["plants"]["trees"] == 0
     assert not any(n["name"].startswith("plants:") for n in g2["nodes"])
+
+
+# ------------------------------------------------------------------ the game's trees (.stsdk meshes)
+
+
+def stsdk_mesh(pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray, tris: np.ndarray, extra_blocks: int = 0) -> bytes:
+    """A `.stsdk` file with a vertex packer description and one (or more) vertex blocks of 40 bytes a vertex."""
+    n = len(pos)
+    half = np.zeros((n, 3, 4), np.float16)
+    half[:, 0, :3], half[:, 0, 3] = pos, uv[:, 0]
+    half[:, 1, :3], half[:, 1, 3] = nrm, uv[:, 1]
+    half[:, 2, 3] = 1.0  # ambient occlusion
+    rec = np.zeros((n, mapplants.STRIDE), np.uint8)
+    rec[:, :24] = half.view(np.uint8).reshape(n, 24)
+    rec[:, 36:40] = 255
+    idx = np.asarray(tris, "<u2").reshape(-1)
+    block = struct.pack("<II", n, mapplants.STRIDE) + rec.tobytes() + struct.pack("<II", len(idx), 2) + idx.tobytes()
+    head = bytearray(stsdk((-10, 0, -10), (10, 40, 10)))
+    head += b"<SpeedTreeVertexPacker Program=\"WG_Tree.lua\"><Stream Name=\"Primary\" /></SpeedTreeVertexPacker>\0\0\0"
+    out = bytes(head) + block
+    for _ in range(extra_blocks):  # a coarser level after the first: the first is the finest
+        out += struct.pack("<II", 3, mapplants.STRIDE) + rec[:3].tobytes() + struct.pack("<II", 3, 2) + \
+            np.array([0, 1, 2], "<u2").tobytes()
+    return out
+
+
+def toy_tree():
+    """A trunk (an opaque quad on the atlas' left half) and four leaf cards (cut-out quads on its right half)."""
+    pos, uv, tris = [], [], []
+
+    def quad(c, w, h, u0, u1):
+        b = len(pos)
+        pos.extend([[c[0] - w, c[1], c[2]], [c[0] + w, c[1], c[2]], [c[0] + w, c[1] + h, c[2]],
+                    [c[0] - w, c[1] + h, c[2]]])
+        uv.extend([[u0, 1.0], [u1, 1.0], [u1, 0.0], [u0, 0.0]])
+        tris.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]])
+
+    quad((0, 0, 0), 1, 30, 0.05, 0.45)
+    for k in range(4):
+        quad((4 * k - 6, 20 + 3 * k, 0), 4, 8, 0.55, 0.95)
+    pos = np.array(pos, np.float32)
+    nrm = np.tile([[0, 0, 1]], (len(pos), 1)).astype(np.float32)
+    atlas = np.zeros((32, 32, 4), np.uint8)
+    atlas[:, :16] = (90, 60, 30, 255)  # bark, opaque
+    atlas[:, 16:] = (40, 160, 40, 0)  # leaf card, cut out ...
+    atlas[8:24, 20:28, 3] = 255  # ... but for its leaves
+    return pos, nrm, np.array(uv, np.float32), np.array(tris), atlas
+
+
+def test_read_stsdk_finest_block_positions_uvs_and_triangles():
+    pos, nrm, uv, tris, _atlas = toy_tree()
+    m = mapplants.read_stsdk(stsdk_mesh(pos, nrm, uv, tris, extra_blocks=1))
+    assert m is not None and len(m.v) == len(pos) and m.f.tolist() == tris.tolist()
+    assert np.allclose(m.v, pos, atol=0.02) and np.allclose(m.uv, uv, atol=1e-3)
+    assert np.allclose(m.n, nrm, atol=1e-3) and np.allclose(m.ao, 1.0)
+    assert mapplants.read_stsdk(stsdk((-1, 0, -1), (1, 2, 1))) is None  # a box, no mesh
+    assert mapplants.read_stsdk(b"not a tree") is None
+
+
+def test_thin_keeps_bark_and_fewer_grown_cards():
+    pos, nrm, uv, tris, atlas = toy_tree()
+    m = mapplants.read_stsdk(stsdk_mesh(pos, nrm, uv, tris))
+    t = mapplants.thin(m, atlas, keep=0.5, grow=1.5)
+    assert 2 + 2 <= len(t.f) < len(m.f)  # the trunk's two triangles and at least one card, not all four
+    assert t.v[:, 1].min() == pytest.approx(0.0, abs=0.02)  # the trunk stays whole
+    card = t.v[4:8] if len(t.v) > 4 else None
+    assert card is not None and np.ptp(card[:, 0]) == pytest.approx(8 * 1.5, rel=0.02)  # a kept card is grown
+
+
+def test_billboard_picture_shows_bark_and_leaves_not_the_cut_out():
+    pos, nrm, uv, tris, atlas = toy_tree()
+    m = mapplants.read_stsdk(stsdk_mesh(pos, nrm, uv, tris))
+    pic, box = mapplants.billboard_image(m, atlas, px=64)
+    assert pic.shape[1] == 64 and pic.shape[2] == 4
+    seen = pic[pic[..., 3] == 255, :3]
+    assert len(seen) > 50
+    assert ((seen == (90, 60, 30)).all(1)).any() and ((seen == (40, 160, 40)).all(1)).any()
+    assert (pic[..., 3] == 0).mean() > 0.3  # the cards' empty corners and the air around the tree
+    shape = mapplants.billboard_shape(box, "k billboard", (40, 160, 40))
+    assert shape["uv"].min() == 0 and shape["uv"].max() == 1 and len(shape["f"]) == 4
+
+
+def test_level_trees_in_the_game_shape_textured_with_three_levels(tmp_path):
+    pos, nrm, uv, tris, atlas = toy_tree()
+    mesh = mapplants.read_stsdk(stsdk_mesh(pos, nrm, uv, tris))
+    forest = forest_bin([("content/location/speedtree/Oak_01/Oak_01.stsdk",
+                          np.array([[1, 5, 1], [3, 5, 3]], np.float32), np.array([1.0, 1.0]), np.array([0.0, 0.0])),
+                         ("content/location/speedtree/Pine_01/Pine_01.stsdk",
+                          np.array([[5, 5, 5]], np.float32), np.array([1.0]), np.array([0.0]))])
+    files = maplevel.MapFiles("98_test", SETTINGS_ATTR, terrain_bin(np.full((14, 14), 3.0), 2, 7), None, forest, None,
+                              "Test", "1")
+    png = mapplants.encode_png(atlas)
+    trees = {"content/location/speedtree/Oak_01/Oak_01.stsdk": (mesh, atlas, png)}  # Pine_01: no mesh
+    doc = maplevel.build(files, tmp_path, plant_tree=lambda p, n: trees.get(p))
+    kinds = {k["name"]: k for k in doc["parts"]["plants"]["kinds"]}
+    assert kinds["Oak_01"]["levels"] == ["speedtree", "speedtree thinned", "billboard"]
+    assert kinds["Oak_01"]["triangles"][0] == len(tris) and kinds["Oak_01"]["triangles"][2] == 4
+    d = kinds["Oak_01"]["lodDistances"]
+    assert d[0] < d[1] and d[0] == pytest.approx(40 * mapplants.UNIT * mapplants.FOCAL_PX / mapplants.FULL_PX, rel=1e-3)
+    assert kinds["Pine_01"]["lodDistances"] is None  # built shapes, the viewer's pixel rule
+
+    g, acc = read_glb(tmp_path / "98_test" / "98_test.glb")
+    oak = {n["name"]: n for n in g["nodes"]}["plants:98_test Oak_01"]
+    assert oak["extras"]["levels"] == ["speedtree", "speedtree thinned", "billboard"]
+    assert len(oak["extras"]["lods"]) == 2 and len(oak["extras"]["lodDistances"]) == 2
+    for mi in [oak["mesh"], *oak["extras"]["lods"]]:
+        prim = g["meshes"][mi]["primitives"][0]
+        assert "TEXCOORD_0" in prim["attributes"]
+        mat = g["materials"][prim["material"]]
+        assert mat["alphaMode"] == "MASK" and mat["doubleSided"] is True
+        assert "baseColorTexture" in mat["pbrMetallicRoughness"]
+    full = g["meshes"][oak["mesh"]]["primitives"][0]
+    assert np.allclose(acc(full["attributes"]["TEXCOORD_0"]), uv, atol=1e-3)
+    v = acc(full["attributes"]["POSITION"])
+    assert v[:, 1].max() == pytest.approx(pos[:, 1].max() * mapplants.UNIT, rel=0.01)  # game units
+    assert np.allclose(v[:, 2], -pos[:, 2] * mapplants.UNIT, atol=1e-3)  # the glb frame's mirror
+    pngs = [i for i in g["images"] if i["mimeType"] == "image/png"]
+    assert len(pngs) == 2  # the atlas and the billboard's picture, each once

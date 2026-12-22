@@ -317,6 +317,11 @@ class Group:
 # ------------------------------------------------------------------ glb
 
 
+def _tris(shape) -> np.ndarray:
+    """A shape's triangles: (v, f, colour) or a dict with `f`."""
+    return shape["f"] if isinstance(shape, dict) else shape[1]
+
+
 def _normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
     a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
     fn = np.cross(b - a, c - a).astype(np.float64)
@@ -372,10 +377,35 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict,
                                                              "material": mat, "mode": 4}]})
         nodes.append({"name": part["name"], "mesh": len(meshes) - 1})
 
-    def shape_mesh(name: str, shape: tuple) -> int:
-        v, f, c = shape
+    # The plants' images (`PlantKind.images`: key -> PNG with alpha), each one texture and one cut-out material.
+    cutouts: dict[str, int] = {}
+
+    def cutout(key: str, png: bytes) -> int:
+        if key not in cutouts:
+            iv = b.add(png, 0)
+            b.views[iv].pop("target", None)
+            images.append({"bufferView": iv, "mimeType": "image/png"})
+            textures.append({"source": len(images) - 1, "sampler": 0})
+            materials.append({"name": f"plant {key}", "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": len(textures) - 1}, "metallicFactor": 0.0, "roughnessFactor": 1.0},
+                "alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
+            cutouts[key] = len(materials) - 1
+        return cutouts[key]
+
+    def shape_mesh(name: str, shape, pngs: dict | None = None) -> int:
+        """A shape as a mesh: (v, f, colour bytes), or a dict {v, f, c, n?, uv?, image?} whose `image` names one
+        of `pngs` (a textured, cut-out shape: the game's trees)."""
+        tex = None
+        if isinstance(shape, dict):
+            v, f, c = shape["v"], shape["f"], shape["c"]
+            n = shape.get("n")
+            if shape.get("uv") is not None and pngs and shape.get("image") in pngs:
+                tex = (np.ascontiguousarray(shape["uv"], np.float32), cutout(shape["image"], pngs[shape["image"]]))
+        else:
+            v, f, c = shape
+            n = None
         v = np.ascontiguousarray(v, np.float32)
-        n = _normals(v, np.asarray(f, np.int64))
+        n = _normals(v, np.asarray(f, np.int64)) if n is None else np.ascontiguousarray(n, np.float32)
         acc = []
         for data, comp, typ, extra in ((v, 5126, "VEC3", {"min": v.min(0).tolist(), "max": v.max(0).tolist()}),
                                        (n, 5126, "VEC3", {}), (np.ascontiguousarray(c, np.uint8), 5121, "VEC3",
@@ -383,14 +413,18 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict,
             b.accessors.append({"bufferView": b.add(data.tobytes(), 34962), "componentType": comp,
                                 "count": len(data), "type": typ, **extra})
             acc.append(len(b.accessors) - 1)
+        attrs = {"POSITION": acc[0], "NORMAL": acc[1], "COLOR_0": acc[2]}
+        if tex is not None:
+            b.accessors.append({"bufferView": b.add(tex[0].tobytes(), 34962), "componentType": 5126,
+                                "count": len(tex[0]), "type": "VEC2"})
+            attrs["TEXCOORD_0"] = len(b.accessors) - 1
         # Short indices where they fit (every placed model's level, nearly), long ones otherwise.
         short = len(v) < 65536
         fi = np.ascontiguousarray(f, np.uint16 if short else np.uint32).reshape(-1)
         b.accessors.append({"bufferView": b.add(fi.tobytes(), 34963), "componentType": 5123 if short else 5125,
                             "count": len(fi), "type": "SCALAR"})
-        meshes.append({"name": name, "primitives": [{"attributes": {"POSITION": acc[0], "NORMAL": acc[1],
-                                                                    "COLOR_0": acc[2]},
-                                                     "indices": len(b.accessors) - 1, "material": plain, "mode": 4}]})
+        meshes.append({"name": name, "primitives": [{"attributes": attrs, "indices": len(b.accessors) - 1,
+                                                     "material": plain if tex is None else tex[1], "mode": 4}]})
         return len(meshes) - 1
 
     for pk in plants or []:
@@ -400,7 +434,8 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict,
         prefix = getattr(pk, "prefix", "plants")
         label = f"{prefix}:{map_name} {pk.name}"
         shapes = list(getattr(pk, "lods", None) or [pk.near, pk.far])
-        ids_mesh = [shape_mesh(label if i == 0 else f"{label} lod{i}", sh) for i, sh in enumerate(shapes)]
+        pngs = getattr(pk, "images", None)
+        ids_mesh = [shape_mesh(label if i == 0 else f"{label} lod{i}", sh, pngs) for i, sh in enumerate(shapes)]
         t = np.ascontiguousarray(pk.translation, np.float32)
         rot = np.asarray(pk.rotation)
         r = np.ascontiguousarray(rot, np.int16 if rot.dtype == np.int16 else np.float32)
@@ -420,6 +455,8 @@ def write_glb(path: Path, parts: list[dict], image: bytes | None, extras: dict,
         dists = getattr(pk, "lod_distances", None)
         if dists:
             ex["lodDistances"] = [round(float(d), 3) for d in dists]
+        if getattr(pk, "levels", None):
+            ex["levels"] = list(pk.levels)
         attrs = {"TRANSLATION": ids[0], "ROTATION": ids[1], "SCALE": ids[2]}
         rows = getattr(pk, "rows", None)
         if rows is not None:
@@ -520,11 +557,13 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
           look: Callable[[str], "mapcolour.TileLook | None"] | None = None,
           plant_box: Callable[[str], tuple | None] | None = None,
           plant_colours: Callable[[str, str], tuple] | None = None, plants: bool = True,
+          plant_tree: Callable[[str, str], tuple | None] | None = None,
           log: Callable[[str], None] = lambda _t: None) -> dict:
     """Writes `<out>/<map>/<map>.glb`, `<map>.json` and `<map>_minimap.png`; returns the JSON document.
     `sources(id)` gives a placed model's visual and geometry (None: not drawn); `look(mfm)` an island tile
     material's colours (None: not a tile); `plant_box(stsdk)` and `plant_colours(stsdk, kind)` a plant kind's size
-    and (leaves, trunk) colours; `plants=False` leaves the trees out."""
+    and (leaves, trunk) colours, `plant_tree(stsdk, kind)` the game's tree (`mapplants.plant_kinds`' `tree_of`);
+    `plants=False` leaves the trees out."""
     t0 = time.time()
     step, budget, tile_budget, side = DETAIL[detail]
     settings = space.read_settings(files.settings)
@@ -598,7 +637,7 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
 
         kinds, plants_left = mapplants.plant_kinds(
             forest, plant_box or (lambda _p: None),
-            plant_colours or (lambda _p, n: mapplants.kind_colours(None, n)), keep)
+            plant_colours or (lambda _p, n: mapplants.kind_colours(None, n)), keep, plant_tree)
     secs["plants"] = round(time.time() - t, 2)
 
     t = time.time()
@@ -662,7 +701,11 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
                              "landColour": None if tile_mean is None else [int(x) for x in tile_mean]},
             "plants": {"kinds": [{"name": k.name, "family": k.family, "trees": k.count,
                                   "height": round(k.height, 3), "nearTriangles": int(len(k.near[1])),
-                                  "farTriangles": int(len(k.far[1]))} for k in kinds],
+                                  "farTriangles": int(len(k.far[1])),
+                                  "levels": k.levels or ["built near", "built far"],
+                                  "triangles": [int(len(_tris(s))) for s in (k.lods or [k.near, k.far])],
+                                  "lodDistances": None if not k.lod_distances else
+                                  [round(float(d), 2) for d in k.lod_distances]} for k in kinds],
                        "trees": int(sum(k.count for k in kinds)), "leftOut": dict(sorted(plants_left.items()))},
             "rocks": {"models": groups["rocks"].models,
                       "kinds": sum(1 for k in prop_kinds if k.family == "rock"),
@@ -680,7 +723,7 @@ def build(files: MapFiles, out: Path, *, detail: str = "medium", sources: Callab
         },
         "trianglesTotal": int(sum(len(p["f"]) for p in parts)),
         "trianglesStored": int(sum(len(p["f"]) for p in parts) + sum(sum(k.triangles) for k in prop_kinds)
-                               + sum(len(k.near[1]) + len(k.far[1]) for k in kinds)),
+                               + sum(sum(len(_tris(s)) for s in (k.lods or [k.near, k.far])) for k in kinds)),
         "glbBytes": glb_bytes,
         "secondsBy": secs,
         "seconds": round(time.time() - t0, 2),

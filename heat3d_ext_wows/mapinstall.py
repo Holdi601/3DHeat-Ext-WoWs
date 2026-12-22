@@ -191,6 +191,24 @@ class Install:
             self._plants[path] = (box, mapplants.kind_colours(img, name))
         return self._plants[path]
 
+    def plant_tree(self, path: str, name: str):
+        """The game's tree of a kind: (`mapplants.TreeMesh`, atlas RGBA, atlas PNG) or None."""
+        key = ("tree", path)
+        if key not in self._plants:
+            got = None
+            try:
+                from . import textures
+
+                mesh = mapplants.read_stsdk(self.pk.read(path)) if path in self.pk.files else None
+                stem = path.rsplit("/", 1)[0] + "/" + name + "_spt_a.dds"
+                img = self._textures().image(stem, mapplants.ATLAS_PX) if mesh is not None else None
+                if mesh is not None and img is not None and img.ndim == 3 and img.shape[-1] == 4:
+                    got = (mesh, img, textures.encode(img, True))
+            except Exception:  # noqa: BLE001 - a tree that cannot be read is drawn as its built shape
+                got = None
+            self._plants[key] = got
+        return self._plants[key]
+
     def plant_box(self, path: str):
         return self._plant(path, path.rsplit("/", 1)[-1].rsplit(".", 1)[0])[0]
 
@@ -240,4 +258,5 @@ class Install:
                 plants: bool = True, log: Callable[[str], None] = lambda _t: None) -> dict:
         return maplevel.build(self.files(name), out, detail=detail, sources=self.sources(name), colour=self.colour,
                               source=source, look=self.looks(name), plant_box=self.plant_box,
-                              plant_colours=self.plant_colours, plants=plants, log=log)
+                              plant_colours=self.plant_colours, plants=plants,
+                              plant_tree=self.plant_tree, log=log)
