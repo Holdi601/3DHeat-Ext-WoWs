@@ -12,6 +12,7 @@
   material. A map grows by about a fifth.
 - Textures shrunk for a map are shrunk channel by channel: Pillow weighted an RGBA picture's colour by its alpha,
   which blackened a ground tile's weight picture wherever its fourth layer's weight (alpha) is 0.
+- Maps and packs extracted before 0.15.0 count as outdated, so the program's extract makes them again.
 
 ## 0.14.0
 
