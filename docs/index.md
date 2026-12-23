@@ -62,6 +62,7 @@ update itself.
 | [Installing](installing.md) | install, check, updates |
 | [Converting replays](converting.md) | step by step, every option, messages, exit status |
 | [The table](table.md) | every column and event of `<match>.parquet` |
+| [Aim and dispersion](aim.md) | each volley's aim, spread, target and whether a miss was the aim or bad luck |
 | [The match document](match-document.md) | every key of `<match>.match.json` |
 | [How it reads a replay](how-it-reads.md) | the format, and how the reading was checked |
 | [Completeness](completeness.md) | the sidecar and the self-check |

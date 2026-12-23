@@ -48,6 +48,7 @@ from __future__ import annotations
 import io
 import math
 import pickle
+import random
 import struct
 from collections import Counter
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ from typing import Any
 
 import numpy as np
 
+from . import aiming as am
 from . import bigworld as bw
 from . import events as ev
 from . import ranges as rg
@@ -127,6 +129,20 @@ NAMED_COLUMNS = {
 }  # fmt: skip
 COLUMNS.update(NAMED_COLUMNS)
 HINTS["columns"]["extra"] += list(NAMED_COLUMNS)
+
+#: Aim and dispersion (`aiming`, docs/aim.md): on `shot` and `impact` rows the volley and the shell's offset in the
+#: dispersion ellipse; on one `salvo` row a volley its aim point (x, y, z), ellipse, target and verdict numbers.
+AIM_COLUMNS = {
+    "volley": "l", "aimH": "f", "aimV": "f", "shells": "i", "aimDistance": "f", "dispH": "f", "dispV": "f",
+    "sigma": "f", "fall": "f", "unitMetres": "f", "ellipseSide": "f", "ellipseAlong": "f", "aimSideError": "f",
+    "closeRange": "i", "targetHow": "s", "alsoNear": "s", "hitsOther": "i", "targetYaw": "f", "targetLength": "f",
+    "aimSide": "f", "aimRange": "f", "leadX": "f", "leadZ": "f", "leadSide": "f", "leadRange": "f", "turnSide": "f",
+    "turnRange": "f", "targetTurned": "i", "turnDegrees": "f", "speedChange": "f", "hits": "i", "hitsExpected": "f",
+    "hitsBest": "f", "luckP": "f", "spreadP": "f", "endsSeen": "i",
+    "targetSideSpeed": "f", "targetHeight": "f", "targetBeam": "f", "salvoHit": "i",
+}  # fmt: skip
+COLUMNS.update(AIM_COLUMNS)
+HINTS["columns"]["extra"] += list(AIM_COLUMNS)
 
 #: The side of the map each row's team plays (docs/table.md): 1 or 2 by the spawn rule (`mapside`), 0 for none.
 #: `team` is the recording player's view (ally, enemy); `mapSide` is the map's, the same in every battle.
@@ -408,15 +424,22 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
             out["ammoType"] = "torpedo"
         return out
 
+    # Main-battery volleys and each shell's place in its dispersion ellipse (`aiming`).
+    aim = _Aim(params, ship_id) if params is not None else None
+    vol = aim.group(dec.salvoes, lambda o, pid: ammo(o, pid, "shell").get("weapon")) if aim is not None else {}
+
     shots_by: dict[tuple[int, int], list[tuple[float, dict[str, Any]]]] = {}
     for sv in dec.salvoes:
-        for sh in sv.items:
+        for k, sh in enumerate(sv.items):
             about = ammo(sv.owner, sv.params, sv.kind)
+            place = vol.get((sv.owner, sv.salvo, sv.time, k), {})
             if sh.shot_id is not None:
-                shots_by.setdefault((sv.owner, sh.shot_id), []).append((sv.time, about))
+                shots_by.setdefault((sv.owner, sh.shot_id), []).append(
+                    (sv.time, {**about, "shot": sv.salvo, **({"volley": place["volley"]} if place else {})}))
             extra = dict(toX=sh.to[0], toY=sh.to[1], toZ=sh.to[2]) if sh.to else {}
             add("shot" if sv.kind == "shell" else "torpedo", sv.time, sv.owner, sh.pos, value=sh.speed, shot=sv.salvo,
-                params=sv.params, dirX=sh.dir[0], dirY=sh.dir[1], dirZ=sh.dir[2], **extra, **about)
+                params=sv.params, dirX=sh.dir[0], dirY=sh.dir[1], dirZ=sh.dir[2], shotId=sh.shot_id, **extra,
+                **place, **about)
 
     if named is not None:
         # Bombs, rockets and depth charges end as shells do (their numbers in `receiveShotKills`).
@@ -437,7 +460,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
         for k, p in enumerate(e.points):
             sid = e.shots[k] if k < len(e.shots) else None
             about = shot_of(e.owner, sid, e.time)
-            row: dict[str, Any] = dict(reason=str(e.hit_type), **about)
+            row: dict[str, Any] = dict(reason=str(e.hit_type), shotId=sid, **about)
             struck = ship_struck(e, p, tracks, by_entity)
             ship = local = None
             if struck is not None:
@@ -452,6 +475,25 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
                     row["matchedBy"] = "none"
             impacts.append(ev.Impact(row, e.time, e.owner, ship, e.hit_type, about.get("weapon", "unknown"),
                                      about.get("ammoType"), row.get("damageKind"), local, place=p))
+    if aim is not None and aim.volleys:
+        ended_at = {(i.owner, int(i.row["shotId"])): (i.time, i.hit_type, i.ship, i.place) for i in impacts
+                    if i.row.get("shotId") is not None}
+        impact_of = {(i.owner, int(i.row["shotId"])): i for i in impacts if i.row.get("shotId") is not None}
+        ships_now = {e: aim.ship(e, who(e)["team"], tracks.get(e)) for e in by_entity}
+        for vi, vo in enumerate(aim.volleys):
+            res = aim.analyse(vo, {e: s_ for e, s_ in ships_now.items() if s_ is not None}, ended_at)
+            if res is None:
+                continue
+            tgt, also = res.pop("target", None), res.pop("alsoNear", None)
+            for sid in res.pop("hitShots", None) or ():
+                imp = impact_of.get((vo.owner, sid))
+                if imp is not None:
+                    imp.row["salvoHit"] = 1
+            aimed = (res.pop("x"), res.pop("y"), res.pop("z"))
+            add("salvo", vo.time, vo.owner, aimed, volley=vi, params=vo.params, shot=vo.shells[0].salvo,
+                alsoNear=label(also), **({"other": label(tgt), "otherVehicle": who(tgt)["vehicle"],
+                                          "otherType": who(tgt)["type"]} if tgt is not None else {}),
+                **res, **ammo(vo.owner, vo.params, "shell"))
     burning: list[ev.Burn] = []
     kinds: list[list[dict[str, Any]]] = [[{"value": d}] for _, _, _, d in dec.damage]
     uses: list[tuple[float, int, str, float]] = []
@@ -874,3 +916,75 @@ def read_file(path: str | Path, ship_names: dict[str, str] | None = None, defs: 
               params: pm.Params | None = None) -> Match:
     p = Path(path)
     return read(p.read_bytes(), name=p.stem, ship_names=ship_names, defs=defs, params=params)
+
+
+class _Aim:
+    """The aim analysis's view of the game's parameters: each ship's dispersion and size, each shell's ballistics."""
+
+    def __init__(self, params: Any, ship_id: dict[int, Any]):
+        self.ship_id = ship_id
+        self.by_id = {int(v["id"]): v for v in params.table.values() if isinstance(v, dict) and v.get("id")}
+        self.volleys: list[am.Volley] = []
+        self._disp: dict[int, am.Disp | None] = {}
+        self.rng = random.Random(1)
+
+    def entry(self, e: int) -> dict | None:
+        sid = self.ship_id.get(e)
+        return self.by_id.get(int(sid)) if sid else None
+
+    def disp(self, e: int) -> am.Disp | None:
+        if e not in self._disp:
+            ent = self.entry(e) or {}
+            arts = sorted(k for k, v in ent.items() if isinstance(v, dict) and k.endswith("_Artillery"))
+            self._disp[e] = am.disp_of(ent[arts[-1]]) if arts else None
+        return self._disp[e]
+
+    def group(self, salvoes: list, weapon_of) -> dict[tuple[int, int, float, int], dict[str, Any]]:
+        """Volleys of the main battery; per shell (owner, salvo, time, index) its volley and ellipse offset."""
+        self.volleys = [v for v in am.volleys(salvoes, weapon_of) if self.disp(v.owner) is not None]
+        out: dict[tuple[int, int, float, int], dict[str, Any]] = {}
+        for n, v in enumerate(self.volleys):
+            plane = am.plane_of(v.shells)
+            d = self.disp(v.owner)
+            if plane is None or d is None:
+                continue
+            H, V = d.h(plane.R) / am.UNIT_METRES, d.v(plane.R) / am.UNIT_METRES
+            sides = [plane.split(s.to[0], s.to[2])[1] for s in v.shells]
+            mid = sum(sides) / len(sides)
+            for s, side in zip(v.shells, sides):
+                key = s.key
+                if key is not None:
+                    out[key] = {"volley": n, "aimH": (side - mid) / H, "aimV": s.to[1] / V}
+        return out
+
+    def ship(self, e: int, team: str, tr: Any) -> am.Ship | None:
+        ent = self.entry(e)
+        if tr is None or ent is None:
+            return None
+        hulls = sorted(k for k, v in ent.items() if isinstance(v, dict) and k.endswith("_Hull"))
+        h = ent[hulls[-1]] if hulls else {}
+        size = h.get("size") or (180.0, 20.0, 25.0)
+        times = tr.time
+
+        def at(t: float, tr=tr, times=times) -> tuple[float, float, float] | None:
+            i = int(np.searchsorted(times, t, side="right")) - 1
+            if i < 0 or i >= len(times) or t - times[i] > 6.0:
+                return None
+            if i + 1 < len(times) and times[i + 1] - times[i] <= 6.0:
+                f = (t - times[i]) / max(times[i + 1] - times[i], 1e-6)
+                dy = (float(tr.yaw[i + 1]) - float(tr.yaw[i]) + math.pi) % (2 * math.pi) - math.pi
+                return (float(tr.x[i]) + f * (float(tr.x[i + 1]) - float(tr.x[i])),
+                        float(tr.z[i]) + f * (float(tr.z[i + 1]) - float(tr.z[i])), float(tr.yaw[i]) + f * dy)
+            return float(tr.x[i]), float(tr.z[i]), float(tr.yaw[i])
+
+        return am.Ship(team, float(size[0]), float(size[1]), float(size[2]), float(h.get("draft") or 0.0), at)
+
+    def analyse(self, v: am.Volley, ships: dict[int, am.Ship], ended: dict) -> dict[str, Any] | None:
+        d = self.disp(v.owner)
+        if d is None:
+            return None
+        r = am.analyse(v, d, self.by_id.get(v.params), ships, ended, self.rng)
+        if r is not None:
+            r.pop("shellSide", None)
+            r.pop("shellUp", None)
+        return r

@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **81 columns**:
+What each column means is on [The table](table.md). The table has **121 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -89,5 +89,45 @@ What each column means is on [The table](table.md). The table has **81 columns**
 | 77 | `assumed` | text |
 | 78 | `source` | text |
 | 79 | `applied` | text |
-| 80 | `mapSide` | whole number |
-| 81 | `mapSideFrom` | text |
+| 80 | `volley` | whole number |
+| 81 | `aimH` | decimal |
+| 82 | `aimV` | decimal |
+| 83 | `shells` | whole number |
+| 84 | `aimDistance` | decimal |
+| 85 | `dispH` | decimal |
+| 86 | `dispV` | decimal |
+| 87 | `sigma` | decimal |
+| 88 | `fall` | decimal |
+| 89 | `unitMetres` | decimal |
+| 90 | `ellipseSide` | decimal |
+| 91 | `ellipseAlong` | decimal |
+| 92 | `aimSideError` | decimal |
+| 93 | `closeRange` | whole number |
+| 94 | `targetHow` | text |
+| 95 | `alsoNear` | text |
+| 96 | `hitsOther` | whole number |
+| 97 | `targetYaw` | decimal |
+| 98 | `targetLength` | decimal |
+| 99 | `aimSide` | decimal |
+| 100 | `aimRange` | decimal |
+| 101 | `leadX` | decimal |
+| 102 | `leadZ` | decimal |
+| 103 | `leadSide` | decimal |
+| 104 | `leadRange` | decimal |
+| 105 | `turnSide` | decimal |
+| 106 | `turnRange` | decimal |
+| 107 | `targetTurned` | whole number |
+| 108 | `turnDegrees` | decimal |
+| 109 | `speedChange` | decimal |
+| 110 | `hits` | whole number |
+| 111 | `hitsExpected` | decimal |
+| 112 | `hitsBest` | decimal |
+| 113 | `luckP` | decimal |
+| 114 | `spreadP` | decimal |
+| 115 | `endsSeen` | whole number |
+| 116 | `targetSideSpeed` | decimal |
+| 117 | `targetHeight` | decimal |
+| 118 | `targetBeam` | decimal |
+| 119 | `salvoHit` | whole number |
+| 120 | `mapSide` | whole number |
+| 121 | `mapSideFrom` | text |

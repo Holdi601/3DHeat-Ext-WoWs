@@ -70,9 +70,14 @@ and every other packet without a reader.
 
 ## Not available
 
-- What the server never sent the recording client: other players' aim,
-  camera and inputs, enemies while unspotted. A replay is what one client
-  was told.
+- What the server never sent the recording client: other players' camera
+  and inputs, enemies while unspotted. A replay is what one client was told.
+  Every ship's aim is there all the same, coarsely (`aim`: bearing and
+  distance in steps) and, for every volley, from its shells' own target
+  points ([Aim and dispersion](aim.md)).
+- The ends of shells far from the recording player: the server tells a
+  client of the ends near it and of hits on ships it sees. A volley without
+  any end has no hit count (`salvo` rows: `endsSeen` 0).
 - The names of entity types, methods, properties and the statistics' keys:
   they are in the game's definition files, not in the replay. The numbers
   are kept.
