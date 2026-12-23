@@ -138,7 +138,7 @@ AIM_COLUMNS = {
     "closeRange": "i", "targetHow": "s", "alsoNear": "s", "hitsOther": "i", "targetYaw": "f", "targetLength": "f",
     "aimSide": "f", "aimRange": "f", "leadX": "f", "leadZ": "f", "leadSide": "f", "leadRange": "f", "turnSide": "f",
     "turnRange": "f", "targetTurned": "i", "turnDegrees": "f", "speedChange": "f", "hits": "i", "hitsExpected": "f",
-    "hitsBest": "f", "luckP": "f", "spreadP": "f", "endsSeen": "i",
+    "hitsBest": "f", "luckP": "f", "luckBelow": "f", "luckAt": "f", "spreadP": "f", "endsSeen": "i",
     "targetSideSpeed": "f", "targetHeight": "f", "targetBeam": "f", "salvoHit": "i",
 }  # fmt: skip
 COLUMNS.update(AIM_COLUMNS)

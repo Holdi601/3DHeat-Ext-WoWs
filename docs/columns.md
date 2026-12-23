@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **121 columns**:
+What each column means is on [The table](table.md). The table has **123 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -123,11 +123,13 @@ What each column means is on [The table](table.md). The table has **121 columns*
 | 111 | `hitsExpected` | decimal |
 | 112 | `hitsBest` | decimal |
 | 113 | `luckP` | decimal |
-| 114 | `spreadP` | decimal |
-| 115 | `endsSeen` | whole number |
-| 116 | `targetSideSpeed` | decimal |
-| 117 | `targetHeight` | decimal |
-| 118 | `targetBeam` | decimal |
-| 119 | `salvoHit` | whole number |
-| 120 | `mapSide` | whole number |
-| 121 | `mapSideFrom` | text |
+| 114 | `luckBelow` | decimal |
+| 115 | `luckAt` | decimal |
+| 116 | `spreadP` | decimal |
+| 117 | `endsSeen` | whole number |
+| 118 | `targetSideSpeed` | decimal |
+| 119 | `targetHeight` | decimal |
+| 120 | `targetBeam` | decimal |
+| 121 | `salvoHit` | whole number |
+| 122 | `mapSide` | whole number |
+| 123 | `mapSideFrom` | text |

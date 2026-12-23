@@ -43,8 +43,9 @@ normal or a normal per axis does not match (they give 0.41 and 0.44).
 
 - Under 3 km (`closeRange` 1) shells spread wider than the formula says. Those volleys are marked; their verdicts
   carry less weight.
-- Upgrades, captain skills and signals are not in the replay, so the stock values are used. Real spreads are a
-  little tighter than these: in the grouping percentiles, low values come up a bit more often than chance would give.
+- Upgrades, captain skills and signals are not in the replay. For the expected hits and the grouping the spread
+  is taken 7 % tighter than the gun's own (`SPREAD` 0.93), as with the upgrade most players fit: of global factors
+  this one levels the grouping percentiles best. One ship's real spread may still differ.
 
 **Fall angle** (`fall`). The game's ballistics are known: drag `0.5 cD (d/2)^2 pi / m` against air that thins with
 height, with a square and a linear term. They are run with each shell's own launch angle and speed (both sent by
@@ -54,10 +55,12 @@ and `V / tan(fall)` along the range (`ellipseSide`, `ellipseAlong`).
 
 ## The target and the verdict
 
-- **Target** (`other`, `targetHow`). It is the ship most of the volley's shells struck. If no shell struck a ship,
-  it is the enemy nearest the aim on the water: the sideways distance is measured against `H` plus half a ship,
-  the distance along the range against the ellipse's length plus half a ship. When another enemy is nearly as
-  close, it is named in `alsoNear` and `targetHow` ends in `+ambiguous`.
+- **Target** (`other`, `targetHow`). It is the enemy nearest the aim on the water (`nearest`): the sideways
+  distance is measured against `H` plus half a ship, the distance along the range against the ellipse's length
+  plus half a ship. Only when no enemy is near the aim is it the ship the shells struck most (`hit`). The hits never
+  choose it otherwise: chosen by the hits, only volleys that hit would be judged against their target, and the hits
+  stood above the expected. Hits on another ship are `hitsOther`. When another enemy is nearly as close, it is
+  named in `alsoNear` and `targetHow` ends in `+ambiguous`.
   A shell that ended on a ship the reader could not name (struck far from the ship's middle, or the ship's last
   position a few seconds old) counts for the enemy whose hull reaches that place, within 2 units.
 - **Aim error** (`aimSide`, `aimRange`, world units, + to the right / too far). The aim point against the
@@ -69,11 +72,26 @@ and `V / tan(fall)` along the range (`ellipseSide`, `ellipseAlong`).
   fire when the guns fired (too little or too much lead).
 - **Hits** (`hits`, the impact rows that count carry `salvoHit` 1). `hitsExpected` is the hits the aim gets on
   average with this spread. `hitsBest` is the same with the aim at the target's middle on the water. Both come
-  from 600 draws of the spread through the target as a box: 0.8 of its length, its beam, and 0.6 of its height
-  above the water. Box factors were fitted so that each shell's own target point predicts its hit or miss.
-  Over 30 replays the expected hits come to 29,961 against 28,854 counted (+4 %).
-- **Luck** (`luckP`). Where the hits sit among the outcomes the spread gives with that aim (a mid-p percentile of
-  the binomial). **Grouping** (`spreadP`). How tight the shells lay against the model's volleys of the same size.
+  from 600 shells of the spread through the target as a box, drawn as whole volleys whose sideways offsets are
+  centred on the aim (the aim's side is the volley's centre). The box is 0.8 of the ship's length, 0.6 of its beam
+  and 0.5 of its height above the water (`box_height`; ships under 150 m from 1.3 of it at a flat fall down to
+  0.3 at a steep one). It was fitted on each shell's own path: through the box it gives as many hits as the game
+  counted, 0.98 of them over 69,000 shells, within ±7 % in every band of fall angle and ship length and from 5 km
+  in every band of range (0.88 under 5 km). The earlier box (full beam, 0.6 of the height) gave up to 31 % too
+  many hits at long range.
+- **Misses far away.** The server tells a client of every hit on a ship, near or far, and of misses only near it.
+  A volley with no end in the replay (`endsSeen` 0) missed, and counts 0 hits. Over 18,650 volleys of 30 replays
+  with a target: 28,599 hits against 27,593 expected (+3.6 %). Leaving those volleys out as unknown kept only the
+  far volleys that hit (+13 %).
+- **Luck** (`luckP`, and `luckBelow`, `luckAt`: the chance of fewer hits and of as many). Where the hits sit among
+  the outcomes with that aim. A volley's hit chance is only roughly known, so the hits vary more than independent
+  shells would: a beta-binomial with correlation 0.4 (`LUCK_RHO`) levels the luck percentiles over those volleys
+  (the 10 % bands hold 1,669 to 1,946 volleys of 18,650, the top one 2,253), where a plain binomial put twice as
+  many at both ends. `luckP` is the mid-p; drawn evenly between `luckBelow` and `luckBelow + luckAt` the percentiles
+  are level. **Grouping** (`spreadP`). How tight the shells lay against the model's volleys of the same size,
+  whose spread itself varies by a factor exp(N(0, 0.2)) (`SPREAD_VARY`: upgrades, skills, turrets not yet on the
+  aim). Without that, both ends held 1.5 times their share; with it the bands are level (chi-square 9 on 10 bands
+  of 3,000 volleys).
 
 The 3DHeat viewer words these for a player (Aim & shells): "your aim was off by 240 m (too short)", "your aim was
 right for its course, but it turned away", "your aim was good; the spread was bad luck".

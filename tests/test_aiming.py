@@ -103,7 +103,7 @@ def test_analyse_a_volley_on_a_still_target():
     ships[2].at = lambda t: (0.0, 400.0, math.pi / 2)
     ended = {(1, k): (17.0, 99 if k < 3 else 64, 2 if k < 3 else None) for k in range(8)}
     r = am.analyse(_volley(to), DISP, SHELL, ships, ended, rng)
-    assert r["target"] == 2 and r["targetHow"] == "hit"
+    assert r["target"] == 2 and r["targetHow"] == "nearest"
     assert r["hits"] == 3 and r["shells"] == 8 and r["endsSeen"] == 8
     assert abs(r["aimSide"]) < 0.2 and abs(r["aimRange"]) < 0.01
     assert r["leadSide"] == pytest.approx(r["aimSide"], abs=1e-6) and r["turnRange"] == pytest.approx(0.0, abs=1e-6)
@@ -129,14 +129,16 @@ def test_lead_and_manoeuvre_are_told_apart():
     assert r["hits"] == 0
 
 
-def test_unknown_outcome_and_ambiguous_target():
+def test_no_end_seen_is_a_miss_and_ambiguous_target():
     rng = random.Random(4)
     to = [(0.0, 0.0, 400.0), (0.4, 0.1, 400.0)]
     ships = {1: _ship("ally", 0.0, 0.0), 2: _ship("enemy", -1.0, 400.0), 3: _ship("enemy", 1.5, 400.0),
              4: _ship("ally", 0.0, 400.0)}  # an ally there is never the target
     r = am.analyse(_volley(to), DISP, SHELL, ships, {}, rng)
     assert r["target"] == 2 and r["alsoNear"] == 3 and r["targetHow"] == "nearest+ambiguous"
-    assert "hits" not in r and "luckP" not in r and r["endsSeen"] == 0
+    # Hits always reach the replay, misses only near the recording player: no end seen is a miss. Left out as
+    # unknown until 2026-12-23, which kept only volleys that hit and put the hits 13 % over the expected.
+    assert r["hits"] == 0 and r["endsSeen"] == 0 and 0.0 <= r["luckP"] <= 0.5
     assert r["hitsExpected"] >= 0
 
 
@@ -144,6 +146,18 @@ def test_close_range_is_marked():
     r = am.analyse(_volley([(0.0, 0.0, 60.0), (0.2, 0.1, 60.0)]), DISP, SHELL, {1: _ship("ally", 0, 0)}, {},
                    random.Random(5))
     assert r["closeRange"] == 1 and r["targetHow"] == "none"
+
+
+def test_luck_of_a_volley():
+    # A plain binomial made the luck histogram U-shaped over 30 replays: a volley's hit chance is only roughly
+    # known. The beta-binomial's percentiles are spread wider and sum to one.
+    below, at = am.luck_of(0, 6, 0.3)
+    assert below == 0.0 and 0.0 < at < 1.0
+    assert sum(am.luck_of(k, 6, 0.3)[1] for k in range(7)) == pytest.approx(1.0)
+    # Fewer hits than the mean count as less unlucky than a binomial says.
+    assert below + at / 2 > am.binomial_midp(0, 6, 0.3)
+    b, a = am.luck_of(6, 6, 0.3)
+    assert b + a == pytest.approx(1.0)
 
 
 def test_binomial_midp():
@@ -191,3 +205,33 @@ def test_a_hit_on_an_unnamed_ship_counts_for_the_ship_whose_hull_reaches_there()
     ended = {(1, 0): (17.0, 97, None, (0.0, 1.0, 407.0)), (1, 1): (17.0, 99, None, (30.0, 1.0, 400.0))}
     r = am.analyse(_volley(to), DISP, SHELL, ships, ended, rng)
     assert r["target"] == 2 and r["hits"] == 1 and r["hitShots"] == [0]
+
+
+def test_target_by_the_aim_not_by_the_hits():
+    # Hits chose the target until 2026-12-23: only volleys that hit were judged against their target, so the hits
+    # stood above the expected. Now the enemy nearest the aim is the target; hits on another ship are hitsOther.
+    rng = random.Random(4)
+    off = [(-1.5, 0.6), (1.2, -0.4), (0.3, 0.9), (-0.6, -1.0), (2.0, 0.2), (-2.2, -0.1)]
+    to = [(dx, dy, 400.0) for dx, dy in off]
+    near, far = _ship("enemy", 0.0, 400.0), _ship("enemy", 60.0, 400.0)
+    ships = {1: _ship("ally", 0.0, 0.0), 2: near, 3: far}
+    ended = {(1, k): (17.0, 99 if k < 2 else 64, 3 if k < 2 else None) for k in range(6)}
+    r = am.analyse(_volley(to), DISP, SHELL, ships, ended, rng)
+    assert r["target"] == 2 and r["targetHow"] == "nearest"
+    assert r["hits"] == 0 and r["hitsOther"] == 2
+
+
+def test_the_box_height_by_ship_and_fall():
+    assert am.box_height(240.0, math.radians(3)) == am.box_height(240.0, math.radians(30)) == 0.5
+    small = [am.box_height(110.0, math.radians(a)) for a in (1, 5, 10, 20, 40)]
+    assert small == sorted(small, reverse=True) and small[0] > 1.0 and small[-1] == 0.3
+
+
+def test_grouping_allows_for_spreads_that_differ():
+    # Without it the grouping percentiles of 30 replays piled up at both ends: a volley as wide as 1.4 times the
+    # usual spread is rare against one spread, less so against spreads that differ from volley to volley.
+    h = [x * 1.4 for x in (-0.5, -0.2, 0.0, 0.3, 0.4)]
+    v = [y * 1.4 for y in (0.3, -0.4, 0.1, -0.2, 0.2)]
+    fixed = am.grouping_percentile(h, v, 2.0, random.Random(1), draws=2000)
+    varied = am.grouping_percentile(h, v, 2.0, random.Random(1), draws=2000, vary=am.SPREAD_VARY)
+    assert varied < fixed

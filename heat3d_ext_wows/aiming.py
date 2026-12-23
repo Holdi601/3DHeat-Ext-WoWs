@@ -42,8 +42,28 @@ REACH = 2.0
 #: Monte Carlo draws per volley for the expected hits and the grouping.
 DRAWS = 600
 #: The target box against a ship's size from its parameters: hulls taper, the superstructure is narrower.
-#: Fitted so that each shell's own landing point, through the box, says hit or miss as the game did (docs/aim.md).
-BOX_LENGTH, BOX_HEIGHT = 0.8, 0.6
+#: Fitted so that each shell's own path, through the box, gives as many hits as the game counted, in every band of
+#: range, fall angle and ship length (70,000 shells of 30 replays, docs/aim.md): length and beam as factors, the
+#: height by `box_height`.
+BOX_LENGTH, BOX_BEAM = 0.8, 0.6
+#: Ships shorter than this (destroyers, small cruisers) are hit more at a flat fall and less at a steep one than a
+#: box of fixed height gives: their height factor falls with the angle.
+SMALL_SHIP = 150.0
+#: The spread as fired against the gun's own parameters: most players fit the upgrade that tightens it by 7 %, and
+#: the shells' grouping over 30 replays matches 0.93 best (docs/aim.md). Used for the expected hits and the
+#: grouping; the ellipse drawn stays the gun's own.
+SPREAD = 0.93
+#: How much the spread differs from volley to volley beyond chance (ships' upgrades and skills, turrets not yet on
+#: the aim): the grouping compares a volley with volleys whose spread is SPREAD * exp(N(0, SPREAD_VARY)). With it
+#: the grouping percentiles of 30 replays come out level (chi-square 9 on 10 bands, 112 without; docs/aim.md).
+SPREAD_VARY = 0.2
+
+
+def box_height(length_m: float, fall_angle: float) -> float:
+    """The share of a ship's height above water the shells meet as a box (its length in metres, the fall angle)."""
+    if length_m >= SMALL_SHIP:
+        return 0.5
+    return min(max(1.3 - 0.07 * math.degrees(fall_angle), 0.3), 1.3)
 
 
 @dataclass
@@ -142,11 +162,11 @@ def draw_offset(rng: random.Random, sigma: float) -> tuple[float, float]:
 
 
 def grouping_percentile(h: Sequence[float], v: Sequence[float], sigma: float, rng: random.Random,
-                        draws: int = DRAWS) -> float | None:
+                        draws: int = DRAWS, vary: float = 0.0) -> float | None:
     """
     How tight the shells lay, against chance: the share of volleys of the same size the model spreads tighter
     (mean squared offset, the sideways offsets about their own centre as the data's are). 0.1: tighter than 90 %
-    of volleys; 0.9: wider than 90 %.
+    of volleys; 0.9: wider than 90 %. `vary`: the spread of each volley drawn scaled by exp(N(0, vary)).
     """
     n = len(h)
     if n < 2:
@@ -159,9 +179,31 @@ def grouping_percentile(h: Sequence[float], v: Sequence[float], sigma: float, rn
     mine = stat(h, v)
     below = 0
     for _ in range(draws):
-        hh, vv = zip(*(draw_offset(rng, sigma) for _ in range(n)))
+        k = math.exp(rng.gauss(0.0, vary)) if vary else 1.0
+        hh, vv = zip(*((a * k, b * k) for a, b in (draw_offset(rng, sigma) for _ in range(n))))
         below += stat(hh, vv) < mine
     return below / draws
+
+
+#: How much a volley's hits vary beyond independent shells: the hit chance worked out for a volley is itself only
+#: roughly known (the aim's side is the volley's centre, the target a box at an interpolated place). As the
+#: correlation of a beta-binomial it makes the luck percentiles of 18,650 volleys of 30 replays level (docs/aim.md).
+LUCK_RHO = 0.4
+
+
+def luck_of(k: int, n: int, p: float, rho: float = LUCK_RHO) -> tuple[float, float]:
+    """(P(X < k), P(X = k)) for X ~ BetaBinomial(n, mean p, correlation rho): where `k` hits sit among chance."""
+    p = min(max(p, 1e-6), 1 - 1e-6)
+    a, b = p * (1 - rho) / rho, (1 - p) * (1 - rho) / rho
+
+    def pmf(i: int) -> float:
+        return math.exp(math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+                        + math.lgamma(i + a) + math.lgamma(n - i + b) - math.lgamma(n + a + b)
+                        - math.lgamma(a) - math.lgamma(b) + math.lgamma(a + b))
+
+    if k > n:
+        return 1.0, 0.0
+    return sum(pmf(i) for i in range(max(k, 0))), pmf(k)
 
 
 def binomial_midp(k: int, n: int, p: float) -> float:
@@ -239,13 +281,22 @@ def shell_hits(plane: Plane, side: float, height: float, tan_fall: float, box: B
 
 
 def hit_chance(plane: Plane, aim_side: float, H: float, V: float, sigma: float, tan_fall: float, box: Box,
-               rng: random.Random, draws: int = DRAWS) -> float:
-    """The share of shells aimed at (`aim_side`, sea level) on `plane` that hit `box` (H, V: world units)."""
+               rng: random.Random, draws: int = DRAWS, shells: int = 1) -> float:
+    """
+    The share of shells aimed at (`aim_side`, sea level) on `plane` that hit `box` (H, V: world units). With
+    `shells` > 1 they are drawn as whole volleys of that many whose sideways offsets are centred on `aim_side`, as
+    the aim's side is found (the volley's centre): the shells lie closer to it than to the true aim, by
+    sqrt((n - 1) / n) sideways, and drawn singly the hits came out 12 % low over 30 replays.
+    """
+    n = max(int(shells), 1)
+    rounds = max(draws // n, 1)
     hit = 0
-    for _ in range(draws):
-        a, b = draw_offset(rng, sigma)
-        hit += shell_hits(plane, aim_side + a * H, b * V, tan_fall, box)
-    return hit / draws
+    for _ in range(rounds):
+        offs = [draw_offset(rng, sigma) for _ in range(n)]
+        mid = sum(a for a, _ in offs) / n if n > 1 else 0.0
+        for a, b in offs:
+            hit += shell_hits(plane, aim_side + (a - mid) * H, b * V, tan_fall, box)
+    return hit / (rounds * n)
 
 
 # ------------------------------------------------------------------------------------------------- volleys
@@ -431,13 +482,15 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
         d = math.hypot((side - aim_side) / (H + half), (along - R) / (row["ellipseAlong"] + half))
         cands.append((d, e, p))
     cands.sort()
+    # By the aim alone, so the hits counted are not what chose the target (hits chosen would count only volleys
+    # that hit and lift the hits above the expected); by the hits only where no enemy is near the aim.
     target = how = None
-    if hit_ships:
+    if cands and cands[0][0] < 3.0:
+        target, how = cands[0][1], "nearest"
+    elif hit_ships:
         best = max(set(hit_ships), key=hit_ships.count)
         if best in ships and (shooter is None or ships[best].team != shooter.team) and ships[best].at(t_arr):
             target, how = best, "hit"
-    if target is None and cands and cands[0][0] < 3.0:
-        target, how = cands[0][1], "nearest"
     near = [c for c in cands if c[1] != target and c[0] < 3.0]
     if target is not None and near:
         mine = next((c[0] for c in cands if c[1] == target), None)
@@ -470,18 +523,21 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
             row["targetTurned"] = 1 if turned > math.radians(10) or sped > 0.15 else 0
             row["turnDegrees"] = math.degrees(turned)
             row["speedChange"] = sped
-    box = Box(p[0], p[1], p[2], tg.length / SHIP_METRES * BOX_LENGTH, tg.beam / SHIP_METRES,
-              max(tg.height - tg.draft, 1.0) / SHIP_METRES * BOX_HEIGHT, tg.draft / SHIP_METRES)
+    box = Box(p[0], p[1], p[2], tg.length / SHIP_METRES * BOX_LENGTH, tg.beam / SHIP_METRES * BOX_BEAM,
+              max(tg.height - tg.draft, 1.0) / SHIP_METRES * box_height(tg.length, ang), tg.draft / SHIP_METRES)
     row.update(targetHeight=box.height, targetBeam=box.beam)
     # As aimed; and aimed at the target's middle on the water (its range, its side), with the same spread.
-    p_aim_true = hit_chance(plane, aim_side, H, V, disp.sigma, tan_fall, box, rng)
-    p_best = hit_chance(Plane(plane.o, plane.f, plane.r, along), side, H, V, disp.sigma, tan_fall, box, rng)
+    p_aim_true = hit_chance(plane, aim_side, H * SPREAD, V * SPREAD, disp.sigma, tan_fall, box, rng, shells=n)
+    p_best = hit_chance(Plane(plane.o, plane.f, plane.r, along), side, H * SPREAD, V * SPREAD, disp.sigma,
+                        tan_fall, box, rng, shells=n)
     row.update(hitsExpected=n * p_aim_true, hitsBest=n * max(p_best, p_aim_true),
-               spreadP=grouping_percentile(hn, vn, disp.sigma, rng))
-    # A volley none of whose shells' ends the client was told of: hits unknown (the server tells a client of
-    # shells' ends near it and of hits on ships it sees; far away, of neither).
-    if any(e is not None for e in ends):
-        mine = [s.shot_id for s, k in zip(sh, struck) if k == target]
-        hits = len(mine)
-        row.update(hits=hits, luckP=binomial_midp(hits, n, p_aim_true), hitShots=mine)
+               spreadP=grouping_percentile([x / SPREAD for x in hn], [y / SPREAD for y in vn], disp.sigma, rng,
+                                          vary=SPREAD_VARY))
+    # The server tells a client of every hit on a ship, near or far, and of misses only near it: a volley none of
+    # whose ends reached the replay missed (`endsSeen` 0). Leaving those out as unknown kept only the volleys that
+    # hit, far away, and the hits stood 13 % over the expected (30 replays; with them, 3.6 %).
+    mine = [s.shot_id for s, k in zip(sh, struck) if k == target]
+    hits = len(mine)
+    below, at = luck_of(hits, n, p_aim_true)
+    row.update(hits=hits, luckP=below + at / 2, luckBelow=below, luckAt=at, hitShots=mine)
     return row
