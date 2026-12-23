@@ -81,7 +81,8 @@ and `V / tan(fall)` along the range (`ellipseSide`, `ellipseAlong`).
   many hits at long range.
 - **Misses far away.** The server tells a client of every hit on a ship, near or far, and of misses only near it.
   A volley with no end in the replay (`endsSeen` 0) missed, and counts 0 hits. Over 18,650 volleys of 30 replays
-  with a target: 28,599 hits against 27,593 expected (+3.6 %). Leaving those volleys out as unknown kept only the
+  with a target: 28,599 hits against 27,593 expected (+3.6 %); with the short-range bias below, 28,469 expected
+  (+0.5 %; 0-3 km +16 %, 3-5 km -4 %, 5-8 km -2 %, 8-11 km +2 %, beyond +0.4 %). Leaving those volleys out as unknown kept only the
   far volleys that hit (+13 %).
 - **Luck** (`luckP`, and `luckBelow`, `luckAt`: the chance of fewer hits and of as many). Where the hits sit among
   the outcomes with that aim. A volley's hit chance is only roughly known, so the hits vary more than independent
@@ -92,6 +93,28 @@ and `V / tan(fall)` along the range (`ellipseSide`, `ellipseAlong`).
   whose spread itself varies by a factor exp(N(0, 0.2)) (`SPREAD_VARY`: upgrades, skills, turrets not yet on the
   aim). Without that, both ends held 1.5 times their share; with it the bands are level (chi-square 9 on 10 bands
   of 3,000 volleys).
+
+**Short range.** Nearer than 10 km shells hit more often than their recorded target points say: +25 % under
+3 km, about +6 to +13 % from 4 to 10 km, nothing beyond (per shell, with each shell's own path through the box, the
+gap is the same, so it is not the spread model). Under 3 km the recorded points are not where the shells go. The
+hit chance is raised by `range_bias` (up to 1.3 at 1.5 km, none from 10 km). Under 8 km a volley's hits are close to
+all or nothing, more than any spread model separates from luck: luck is computed but not judged there
+(`luckJudged` 0); from 8 to 10 km the luck's correlation is 0.75 (`luckRho`), beyond 0.4.
+
+**Checked on matches not fitted.** Every fitted constant (box, `SPREAD`, `SPREAD_VARY`, `LUCK_RHO`, the range bias)
+was fitted again on half of the 30 replays (every other match) and checked on the other half, both ways:
+
+| | fitted on half A, checked on B | fitted on B, checked on A |
+|---|---|---|
+| Hits against expected (all) | 1.018 | 0.994 |
+| by range 0-3 / 3-6 / 6-10 / 10+ km | 1.02 / 0.98 / 1.03 / 1.02 | 1.32 / 0.98 / 0.99 / 0.99 |
+| Luck chi-square, 10 bands, 8-10 km | 15.3 (1,526 volleys) | 17.1 (2,021) |
+| Luck chi-square, 10+ km | 75.8 (4,836) | 41.9 (6,026) |
+| Grouping chi-square (1,500 volleys) | 30.6 (55.6 without `SPREAD_VARY`) | 26.1 (79.4) |
+| Box, per shell, by fall 0-6 / 6-10 / 10-15 / 15+° | 1.03 / 1.02 / 1.04 / 0.93 | 0.91 / 1.03 / 1.00 / 1.00 |
+
+A plain binomial gives luck chi-squares of 679 and 1,111 on the same halves. Under 3 km the halves disagree (1.02
+against 1.32), which is why luck is not judged there.
 
 The 3DHeat viewer words these for a player (Aim & shells): "your aim was off by 240 m (too short)", "your aim was
 right for its course, but it turned away", "your aim was good; the spread was bad luck".

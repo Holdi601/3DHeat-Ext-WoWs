@@ -189,6 +189,26 @@ def grouping_percentile(h: Sequence[float], v: Sequence[float], sigma: float, rn
 #: roughly known (the aim's side is the volley's centre, the target a box at an interpolated place). As the
 #: correlation of a beta-binomial it makes the luck percentiles of 18,650 volleys of 30 replays level (docs/aim.md).
 LUCK_RHO = 0.4
+#: Nearer than this (metres) the hits vary more, and less like independent shells, than any spread can tell apart
+#: from luck: between 8 and 10 km by LUCK_RHO_MID, under 8 km luck is not judged (`luckJudged` 0). Fitted on half of
+#: 30 replays' matches and checked on the other half, both ways (docs/aim.md).
+LUCK_MID, LUCK_FROM = 10_000.0, 8_000.0
+LUCK_RHO_MID = 0.75
+#: Nearer than RANGE_BIAS_TO (metres) shells hit more often than their recorded target points say: the hit chance
+#: is raised by up to RANGE_BIAS (at 1.5 km), falling to nothing at RANGE_BIAS_TO. Under 3 km the recorded points are
+#: not where the shells go (the spread there is also wider than the formula); the measured excess, fitted on half of
+#: the matches, holds on the other half within 3 % from 3 km out.
+RANGE_BIAS, RANGE_BIAS_TO = 0.3, 10_000.0
+
+
+def range_bias(distance_m: float) -> float:
+    """The factor on a shell's hit chance at this aim distance (1 from RANGE_BIAS_TO out)."""
+    return 1.0 + RANGE_BIAS * min(max((RANGE_BIAS_TO - distance_m) / (RANGE_BIAS_TO - 1_500.0), 0.0), 1.0)
+
+
+def luck_rho(distance_m: float) -> float:
+    """How much a volley's hits vary beyond independent shells, by aim distance (luck judged from LUCK_FROM)."""
+    return LUCK_RHO if distance_m >= LUCK_MID else LUCK_RHO_MID
 
 
 def luck_of(k: int, n: int, p: float, rho: float = LUCK_RHO) -> tuple[float, float]:
@@ -527,9 +547,11 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
               max(tg.height - tg.draft, 1.0) / SHIP_METRES * box_height(tg.length, ang), tg.draft / SHIP_METRES)
     row.update(targetHeight=box.height, targetBeam=box.beam)
     # As aimed; and aimed at the target's middle on the water (its range, its side), with the same spread.
-    p_aim_true = hit_chance(plane, aim_side, H * SPREAD, V * SPREAD, disp.sigma, tan_fall, box, rng, shells=n)
-    p_best = hit_chance(Plane(plane.o, plane.f, plane.r, along), side, H * SPREAD, V * SPREAD, disp.sigma,
-                        tan_fall, box, rng, shells=n)
+    bias = range_bias(R * UNIT_METRES)
+    p_aim_true = min(hit_chance(plane, aim_side, H * SPREAD, V * SPREAD, disp.sigma, tan_fall, box, rng,
+                                shells=n) * bias, 1.0)
+    p_best = min(hit_chance(Plane(plane.o, plane.f, plane.r, along), side, H * SPREAD, V * SPREAD, disp.sigma,
+                            tan_fall, box, rng, shells=n) * bias, 1.0)
     row.update(hitsExpected=n * p_aim_true, hitsBest=n * max(p_best, p_aim_true),
                spreadP=grouping_percentile([x / SPREAD for x in hn], [y / SPREAD for y in vn], disp.sigma, rng,
                                           vary=SPREAD_VARY))
@@ -538,6 +560,8 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
     # hit, far away, and the hits stood 13 % over the expected (30 replays; with them, 3.6 %).
     mine = [s.shot_id for s, k in zip(sh, struck) if k == target]
     hits = len(mine)
-    below, at = luck_of(hits, n, p_aim_true)
-    row.update(hits=hits, luckP=below + at / 2, luckBelow=below, luckAt=at, hitShots=mine)
+    rho = luck_rho(R * UNIT_METRES)
+    below, at = luck_of(hits, n, p_aim_true, rho)
+    row.update(hits=hits, luckP=below + at / 2, luckBelow=below, luckAt=at, luckRho=rho,
+               luckJudged=1 if R * UNIT_METRES >= LUCK_FROM else 0, hitShots=mine)
     return row

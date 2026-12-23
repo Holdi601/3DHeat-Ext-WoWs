@@ -235,3 +235,18 @@ def test_grouping_allows_for_spreads_that_differ():
     fixed = am.grouping_percentile(h, v, 2.0, random.Random(1), draws=2000)
     varied = am.grouping_percentile(h, v, 2.0, random.Random(1), draws=2000, vary=am.SPREAD_VARY)
     assert varied < fixed
+
+
+def test_short_range_bias_and_luck_judged_from_8_km():
+    # Over 30 replays shells hit 25 % more often under 3 km than their recorded points say, and under 8 km the hits
+    # vary too much to tell luck apart (split by match, both ways): the chance is raised there, luck not judged.
+    assert am.range_bias(1_000.0) == pytest.approx(1.3) and am.range_bias(12_000.0) == 1.0
+    assert 1.0 < am.range_bias(6_000.0) < 1.3
+    assert am.luck_rho(9_000.0) > am.luck_rho(12_000.0) == am.LUCK_RHO
+    rng = random.Random(4)
+    off = [(-1.5, 0.6), (1.2, -0.4), (0.3, 0.9), (-0.6, -1.0), (2.0, 0.2), (-2.2, -0.1)]
+    near = am.analyse(_volley([(dx, dy, 100.0) for dx, dy in off]), DISP, SHELL,
+                      {1: _ship("ally", 0.0, 0.0), 2: _ship("enemy", 0.0, 100.0)}, {}, rng)
+    far = am.analyse(_volley([(dx, dy, 400.0) for dx, dy in off]), DISP, SHELL,
+                     {1: _ship("ally", 0.0, 0.0), 2: _ship("enemy", 0.0, 400.0)}, {}, rng)
+    assert near["luckJudged"] == 0 and far["luckJudged"] == 1

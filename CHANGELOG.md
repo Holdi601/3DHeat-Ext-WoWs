@@ -13,7 +13,8 @@
   replays: the dispersion model holds for 99.4 % of 75,000 shells; the target is the enemy nearest the aim, never
   chosen by the hits; a volley with no shell end in the replay missed; the target box was fitted on each shell's
   own path; and luck is a beta-binomial (`luckBelow`, `luckAt`) whose percentiles come out level. Expected hits
-  come within 3.6 % of those counted.
+  come within 0.5 % of those counted. Nearer than 10 km the hit chance carries the measured short-range excess, and
+  luck is judged from 8 km out (`luckJudged`, `luckRho`); every constant holds on matches it was not fitted on.
 
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
