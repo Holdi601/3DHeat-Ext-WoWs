@@ -58,6 +58,7 @@ from typing import Any
 import numpy as np
 
 from . import aiming as am
+from . import nearmiss as nmiss
 from . import bigworld as bw
 from . import events as ev
 from . import ranges as rg
@@ -143,6 +144,16 @@ AIM_COLUMNS = {
 }  # fmt: skip
 COLUMNS.update(AIM_COLUMNS)
 HINTS["columns"]["extra"] += list(AIM_COLUMNS)
+
+#: Near misses (`nearmiss`, docs/aim.md): one `nearmiss` row per shell and enemy ship it narrowly missed, at the
+#: victim, the shooter in `other` (the schema every 3DHeat converter shares).
+NEAR_COLUMNS = {
+    "missKind": "s", "missRole": "s", "missDistance": "f", "missRight": "f", "missUp": "f", "missFwd": "f",
+    "missPassUp": "f", "impactX": "f", "impactY": "f", "impactZ": "f", "missCalc": "i", "burst": "l",
+    "missNear": "f", "missSplash": "i", "fromX": "f", "fromY": "f", "fromZ": "f",
+}  # fmt: skip
+COLUMNS.update(NEAR_COLUMNS)
+HINTS["columns"]["extra"] += list(NEAR_COLUMNS)
 
 #: The side of the map each row's team plays (docs/table.md): 1 or 2 by the spawn rule (`mapside`), 0 for none.
 #: `team` is the recording player's view (ally, enemy); `mapSide` is the map's, the same in every battle.
@@ -486,13 +497,16 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
                     row["matchedBy"] = "none"
             impacts.append(ev.Impact(row, e.time, e.owner, ship, e.hit_type, about.get("weapon", "unknown"),
                                      about.get("ammoType"), row.get("damageKind"), local, place=p))
+    near_tally: dict[str, int] = {}
     if aim is not None and aim.volleys:
         ended_at = {(i.owner, int(i.row["shotId"])): (i.time, i.hit_type, i.ship, i.place) for i in impacts
                     if i.row.get("shotId") is not None}
         impact_of = {(i.owner, int(i.row["shotId"])): i for i in impacts if i.row.get("shotId") is not None}
         ships_now = {e: aim.ship(e, who(e)["team"], tracks.get(e)) for e in by_entity}
+        ships_now = {e: s_ for e, s_ in ships_now.items() if s_ is not None}
+        dead_at = {v: d[0] for v, d in deaths.items()}
         for vi, vo in enumerate(aim.volleys):
-            res = aim.analyse(vo, {e: s_ for e, s_ in ships_now.items() if s_ is not None}, ended_at)
+            res = aim.analyse(vo, ships_now, ended_at)
             if res is None:
                 continue
             tgt, also = res.pop("target", None), res.pop("alsoNear", None)
@@ -505,6 +519,12 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
                 alsoNear=label(also), **({"other": label(tgt), "otherVehicle": who(tgt)["vehicle"],
                                           "otherType": who(tgt)["type"]} if tgt is not None else {}),
                 **res, **ammo(vo.owner, vo.params, "shell"))
+            # Each shell's near misses on the shooter's enemies (its target and bystanders).
+            shell_about = ammo(vo.owner, vo.params, "shell")
+            for r in aim.near(vo, res, ships_now, ended_at, tgt, dead_at, near_tally):
+                victim, place = r.pop("victim"), r.pop("at")
+                add("nearmiss", r.pop("time"), victim, place, other=label(vo.owner), otherVehicle=who(vo.owner)["vehicle"],
+                    otherType=who(vo.owner)["type"], volley=vi, burst=vi, **r, **shell_about)
     burning: list[ev.Burn] = []
     kinds: list[list[dict[str, Any]]] = [[{"value": d}] for _, _, _, d in dec.damage]
     uses: list[tuple[float, int, str, float]] = []
@@ -823,6 +843,9 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
     m.messages, completeness = led.build(f"{slug(match_id)}.{sc.WHAT}.parquet")
     m.summary.setdefault("selfCheck", {}).update(completeness=completeness, **check)
     m.summary["selfCheck"]["mapSide"] = map_side(m.rows)
+    if aim is not None:
+        m.summary["selfCheck"]["aim"] = {"nearAccuracy": nmiss.NEAR_ACCURACY_M, "nearMetres": nmiss.NEAR_M,
+                                         "farMetres": nmiss.FAR_M, "nearMiss": dict(sorted(near_tally.items()))}
     return m
 
 
@@ -1043,6 +1066,20 @@ class _Aim:
             return float(tr.x[i]), float(tr.z[i]), float(tr.yaw[i])
 
         return am.Ship(team, float(size[0]), float(size[1]), float(size[2]), float(h.get("draft") or 0.0), at)
+
+    def near(self, v: am.Volley, res: dict[str, Any], ships: dict[int, am.Ship], ended: dict, target: int | None,
+             dead_at: dict[int, float], tally: dict[str, int]) -> list[dict[str, Any]]:
+        """The volley's near-miss rows (`nearmiss`), from its `salvo` row's numbers."""
+        plane = am.plane_of(v.shells)
+        fall = res.get("fall")
+        if plane is None or not fall:
+            return []
+        ends = [ended.get((v.owner, s.shot_id)) if s.shot_id is not None else None for s in v.shells]
+        ends = [e if e is not None and v.time <= e[0] <= v.time + 120 else None for e in ends]
+        secs = res.get("seconds")
+        t_arr = v.time + (secs if secs else plane.R * am.UNIT_METRES / 800.0)
+        return nmiss.volley_rows(v.shells, plane, math.tan(fall), ends, t_arr, v.owner, ships, target, dead_at,
+                              nmiss.splash_of(self.by_id.get(v.params)), tally)
 
     def analyse(self, v: am.Volley, ships: dict[int, am.Ship], ended: dict) -> dict[str, Any] | None:
         d = self.disp(v.owner)

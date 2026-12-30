@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **130 columns**:
+What each column means is on [The table](table.md). The table has **147 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -133,10 +133,27 @@ What each column means is on [The table](table.md). The table has **130 columns*
 | 121 | `targetHeight` | decimal |
 | 122 | `targetBeam` | decimal |
 | 123 | `salvoHit` | whole number |
-| 124 | `mapSide` | whole number |
-| 125 | `mapSideFrom` | text |
-| 126 | `won` | whole number |
-| 127 | `matchWon` | whole number |
-| 128 | `round` | whole number |
-| 129 | `roundEndReason` | text |
-| 130 | `placed` | text |
+| 124 | `missKind` | text |
+| 125 | `missRole` | text |
+| 126 | `missDistance` | decimal |
+| 127 | `missRight` | decimal |
+| 128 | `missUp` | decimal |
+| 129 | `missFwd` | decimal |
+| 130 | `missPassUp` | decimal |
+| 131 | `impactX` | decimal |
+| 132 | `impactY` | decimal |
+| 133 | `impactZ` | decimal |
+| 134 | `missCalc` | whole number |
+| 135 | `burst` | whole number |
+| 136 | `missNear` | decimal |
+| 137 | `missSplash` | whole number |
+| 138 | `fromX` | decimal |
+| 139 | `fromY` | decimal |
+| 140 | `fromZ` | decimal |
+| 141 | `mapSide` | whole number |
+| 142 | `mapSideFrom` | text |
+| 143 | `won` | whole number |
+| 144 | `matchWon` | whole number |
+| 145 | `round` | whole number |
+| 146 | `roundEndReason` | text |
+| 147 | `placed` | text |

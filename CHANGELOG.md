@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Near misses ([docs/aim.md](docs/aim.md#near-misses)): one `nearmiss` row per main-battery shell and enemy ship it
+  narrowly missed (the volley's target and bystanders), out to 150 m from the hull, in the schema every 3DHeat
+  converter shares: `missKind` (short, over, beside, cover), `missRole`, `missDistance`, `missRight/Up/Fwd` in the
+  ship's own frame, `missPassUp` for short shells, `impactX/Y/Z`, `fromX/Y/Z`, `missCalc` (0 where the replay holds
+  the shell's end), `burst` (the volley), `missNear` and, for HE, `missSplash`. Accuracy 14 m
+  (`selfCheck.aim.nearAccuracy`), checked on 30 local replays.
+
 ## 0.15.0
 
 - Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,

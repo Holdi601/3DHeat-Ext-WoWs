@@ -119,6 +119,42 @@ against 1.32), which is why luck is not judged there.
 The 3DHeat viewer words these for a player (Aim & shells): "your aim was off by 240 m (too short)", "your aim was
 right for its course, but it turned away", "your aim was good; the spread was bad luck".
 
+## Near misses
+
+For every main-battery shell and every enemy ship of the shooter it narrowly missed, the converter writes one
+`nearmiss` row at that ship (`player`, `x`, `z`; the shooter in `other`, the gun in `fromX/Y/Z`). The volley's
+target gets `missRole` `target`, any other enemy `bystander`. Friendly fire, the ship a shell struck and sunk ships
+get none. The columns are the ones every 3DHeat converter writes:
+
+- **Path.** Near its end a shell comes down in a straight line at the volley's fall angle along the line of fire,
+  through its recorded target point, and ends on the ship it struck or where it meets the water.
+- **Ship.** The box the aim analysis fitted to the game's own hit counts (0.8 of the length, 0.6 of the beam, the
+  height by the fall), where the ship was when the shell ended, turned by its heading.
+- **`missKind`.** `short`: the shell came down before the ship, and along the line of fire it would have come
+  closer. `missDistance` is then the distance on the water from the box to the splash, and `missPassUp` how far
+  over (+) or under (-) the box's middle the path would have passed. `over`: the path passed above the box more
+  than off its side. `beside`: off its side. `cover`: the shell stopped before it came by (an island, mostly). The
+  distance is then the gap its path would have had (0: it would have hit), and `impactX/Y/Z` is where it stopped.
+  Otherwise `impactX/Y/Z` is where the path ends.
+- **`missDistance`** in metres, up to 150 m (the far limit). Near is 30 m (`missNear` is the distance over 30 m,
+  at most 1). `missRight`, `missUp`, `missFwd`: where the path came closest (for `short` the splash), from the
+  box's middle in the ship's own frame, in metres. `burst` is the volley. For HE shells, `missSplash` is 1 within
+  the shell's splash (half the game's `splashCubeSize`, about 1 m). In the game such a splash on the water does no
+  harm, so near stays 30 m.
+- **`missCalc`.** 0 where the replay holds the shell's end. That is every shell that struck a ship, and splashes
+  near the recording player (they come a server tick early, on the path's last few units). 1 where it holds none
+  and the end is carried down from the target point, and for `cover`.
+- **Splashes and stops.** A recorded end off any ship that lies off the path's last stretch (more than 40 units
+  back, or 2 units to the side, or 1 unit off its height) stopped the shell in its flight. Most of these carry hit
+  type 64, mostly on islands.
+
+**Checked on the 30 local replays** (78,079 shells): 32,295 rows (short 12,230, over 10,151, beside 8,042, cover
+1,872), 12,402 of them within 30 m. Recorded hits lie off the struck ship's box by 4.0 m (median) and 13.7 m
+(90th percentile; on the water 0 and 11.7 m). Ship positions and box shapes are good to about that, so the rows
+claim no gap finer than **14 m** (`selfCheck.aim.nearAccuracy`). For 1,387 shells (1.8 %) the path runs through
+an enemy's box with no hit recorded: the box is a box, and hulls taper. These give no row (counted in
+`selfCheck.aim.nearMiss.through`).
+
 ---
 
 Part of [3DHeat](https://github.com/Holdi601/3DHeat) ([documentation](https://holdi601.github.io/3DHeat/)). Source: [3DHeat-Ext-WoWs](https://github.com/Holdi601/3DHeat-Ext-WoWs).
