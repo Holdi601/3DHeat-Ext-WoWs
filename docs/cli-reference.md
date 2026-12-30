@@ -11,8 +11,8 @@ The other pages explain each command step by step.
 ## `heat3d-wows-replay`
 
 ```text
-usage: heat3d-wows-replay [-h] -o OUT [--force] [--ship-names JSON] [--game GAME]
-                          [--version]
+usage: heat3d-wows-replay [-h] -o OUT [--force] [--again] [--ship-names JSON]
+                          [--game GAME] [--version]
                           replays [replays ...]
 
 World of Warships replays into 3DHeat tables
@@ -24,6 +24,9 @@ options:
   -h, --help         show this help message and exit
   -o, --out OUT      folder to write into (a folder per map inside)
   --force            convert again what is already written
+  --again            the inputs are battles converted before (.3dheat, or .match.json
+                     with .messages.parquet beside it): convert them once more from
+                     the packets they kept, without the replay file
   --ship-names JSON  a JSON object of shipId -> ship name; replays carry only the
                      number for every ship but the recording player's (default: the
                      ship catalogue, `catalog`, when it is under HEAT3D_LEVELS)

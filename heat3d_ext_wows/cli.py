@@ -1,5 +1,6 @@
 """
 heat3d-wows-replay <replays or folders> -o <out>
+heat3d-wows-replay --again <converted battles or folders> -o <out>
 heat3d-wows-replay catalog [-o catalog.json] [--game <folder>]
 heat3d-wows-replay models [-o <folder>] [--game <folder>] [--only <name> ...] [--no-textures] [--no-permoflages]
 heat3d-wows-replay maps [--json] [--game <folder>]
@@ -23,9 +24,9 @@ import sys
 from pathlib import Path
 
 from . import __version__, gamefiles
-from . import heat3d_check
-from .match_name import find_in, held, ids, is_held, settle
-from .replay import COLUMNS, HINTS, read_file
+from . import again, heat3d_check
+from .match_name import find_in, held, ids, is_held, settle, stem_of
+from .replay import COLUMNS, HINTS, read, read_file
 from .sidecar import WHAT
 from .table import write, write_sidecar
 
@@ -190,16 +191,16 @@ def _game_for_replays(given: str | None) -> Path | None:
         return None
 
 
-def _game_data(replay: Path, game: Path | None):
+def _game_data(replay: Path | dict, game: Path | None):
     """
-    The game's entity definitions for the build `replay` was recorded with (from the install, or kept from an
+    The game's entity definitions for the build `replay` (a file, or its header) was recorded with (from the install, or kept from an
     earlier run under HEAT3D_LEVELS/wows/entitydefs, so older replays still read after the game updated), and the
     game's parameters. Either is None where there is none.
     """
     from . import bigworld, entitydefs, params
 
     try:
-        blocks, _ = bigworld.read_blocks(Path(replay).read_bytes())
+        blocks = [replay] if isinstance(replay, dict) else bigworld.read_blocks(Path(replay).read_bytes())[0]
         build = entitydefs.build_of(blocks[0] if blocks and isinstance(blocks[0], dict) else {})
     except (OSError, ValueError, struct.error):
         return None, None
@@ -229,6 +230,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("replays", nargs="+", help=f"{SUFFIX} files, or folders searched for them")
     ap.add_argument("-o", "--out", required=True, help="folder to write into (a folder per map inside)")
     ap.add_argument("--force", action="store_true", help="convert again what is already written")
+    ap.add_argument("--again", action="store_true", help="the inputs are battles converted before (.3dheat, or "
+                    ".match.json with .messages.parquet beside it): convert them once more from the packets they kept, "
+                    "without the replay file")
     ap.add_argument("--ship-names", metavar="JSON", help="a JSON object of shipId -> ship name; replays carry only "
                     "the number for every ship but the recording player's (default: the ship catalogue, `catalog`, "
                     "when it is under HEAT3D_LEVELS)")
@@ -236,9 +240,9 @@ def main(argv: list[str] | None = None) -> int:
                     "modules (default: found in the Steam libraries and X:/Games; without it those are left out)")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = ap.parse_args(argv)
-    files = find(args.replays)
+    files = again.find(args.replays) if args.again else find(args.replays)
     if not files:
-        print(f"no {SUFFIX} files in {', '.join(args.replays)}", file=sys.stderr)
+        print(f"no {'converted battles' if args.again else f'{SUFFIX} files'} in {', '.join(args.replays)}", file=sys.stderr)
         return 2
     ships = _catalog_ships()
     names = json.loads(Path(args.ship_names).read_text(encoding="utf-8")) if args.ship_names else {k: i["id"] for k, i in ships.items()}
@@ -247,8 +251,14 @@ def main(argv: list[str] | None = None) -> int:
     failed = 0
     for f in files:
         try:
-            defs, prm = _game_data(f, game)
-            m = read_file(f, ship_names={str(k): str(v) for k, v in (names or {}).items()}, defs=defs, params=prm)
+            rep = again.replay(*again.load(f)) if args.again else None
+            defs, prm = _game_data(rep.header if rep is not None else f, game)
+            known = {str(k): str(v) for k, v in (names or {}).items()}
+            if rep is not None:
+                m = read(rep, name=stem_of(f.name), ship_names=known, defs=defs, params=prm)
+                m.summary["rebuilt"] = True
+            else:
+                m = read_file(f, ship_names=known, defs=defs, params=prm)
             if not args.force and is_held("wows", m.name, have):
                 print(f"{f.name}: already written, {next(iter(find_in(args.out, 'wows', m.name)), args.out)}")
                 continue

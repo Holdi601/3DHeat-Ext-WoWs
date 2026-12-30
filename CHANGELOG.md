@@ -6,6 +6,8 @@
   document, who held them and how far captures had come in `<match>.objectives.parquet`), the score over the battle
   (`score`), smoke screens puff by puff (`smoke` rows), arms race power-ups and who took them (`power_up` rows,
   `powerUps`), the health repair parties won back (`heal` rows) and the quick commands (`command` rows).
+- `--again`: converts battles once more from what their first conversion kept, for those whose replay file is gone
+  ([docs/converting.md](docs/converting.md#without-the-replay-file)).
 - `rudder`, `throttle` and `detected` on every position: how a ship was steered, and where it was seen by the enemy.
 - The winner also for replays without a results block, from what the battle itself said at its end (`winnerFrom`).
 - The completeness count names every kind of item that is not read, and counts what is read by the game's

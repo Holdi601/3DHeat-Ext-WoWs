@@ -274,16 +274,16 @@ def ship_class(index_name: str) -> str:
     return CLASSES.get(head[3:4], "ship") if len(head) >= 4 and head[0] == "P" and head[2] == "S" else "ship"
 
 
-def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = None, defs: Any = None,
+def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str] | None = None, defs: Any = None,
          params: pm.Params | None = None) -> Match:
     """
-    A replay's bytes as a match. `name` is used when no match id is found;
+    A replay (its bytes, or taken apart already: `again`) as a match. `name` is used when no match id is found;
     `ship_names` maps a roster `shipId` to a name, where the caller has one.
     `defs` the game's entity definitions for the replay's build (`entitydefs`),
     `params` the game's parameters (`params`), where the caller has them: with
     them the turret, hit, fire, flood and module rows (`events`).
     """
-    rep = bw.read_replay(buf, KEY)
+    rep = buf if isinstance(buf, bw.Replay) else bw.read_replay(buf, KEY)
     head = rep.header
     if not head:
         raise ValueError("the replay has no readable header")
