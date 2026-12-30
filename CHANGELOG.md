@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- What a battle was fought over, read with the game's definitions: the capture zones (`objectives` in the match
+  document, who held them and how far captures had come in `<match>.objectives.parquet`), the score over the battle
+  (`score`), smoke screens puff by puff (`smoke` rows), arms race power-ups and who took them (`power_up` rows,
+  `powerUps`), the health repair parties won back (`heal` rows) and the quick commands (`command` rows).
+- `rudder`, `throttle` and `detected` on every position: how a ship was steered, and where it was seen by the enemy.
+- The winner also for replays without a results block, from what the battle itself said at its end (`winnerFrom`).
+- The completeness count names every kind of item that is not read, and counts what is read by the game's
+  definitions as read ([docs/completeness.md](docs/completeness.md)).
 - Near misses ([docs/aim.md](docs/aim.md#near-misses)): one `nearmiss` row per main-battery shell and enemy ship it
   narrowly missed (the volley's target and bystanders), out to 150 m from the hull, in the schema every 3DHeat
   converter shares: `missKind` (short, over, beside, cover), `missRole`, `missDistance`, `missRight/Up/Fwd` in the

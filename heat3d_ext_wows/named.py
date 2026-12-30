@@ -97,7 +97,22 @@ class Named:
     counts: Counter = field(default_factory=Counter)
     failed: Counter = field(default_factory=Counter)
     calls: int = 0
+    #: What was read, by the call's offset in the stream: its name (`kept.by_name`).
+    read: dict[int, str] = field(default_factory=dict)
 
+
+#: The calls `decode` reads, by entity type (a property with a dot before it).
+READ = {
+    "Vehicle": {"receiveDamagesOnShip", ".health", ".maxHealth", ".targetLocalPos", "syncGun", "shootOnClient",
+                "shootATBAGuns", ".burningFlags", "setConsumables", "onConsumableUsed", "onConsumableInterrupted",
+                "receiveHitLocationStateChange"},
+    "Avatar": {"receiveArtilleryShots", "receiveTorpedoes", "receiveShotKills", "receive_addSquadron",
+               "receive_addMinimapSquadron", "receive_updateMinimapSquadron", "receive_updateSquadron",
+               "receive_resetWaypoints", "receive_planeDeath", "receive_removeSquadron", "receive_removeMinimapSquadron",
+               "receiveTorpedoDirection", "receiveTorpedoSynchronization", "receivePlaneProjectilePack",
+               "receivePlaneRocketPacks", "receivePlaneSkipBombPacks", "receiveDepthChargesPacks",
+               "updateMinimapVisionInfo", "receiveShellInfo"},
+}
 
 #: The minimap's grid: 11 bits a coordinate over 5,000 world units, centred on the map's origin.
 MINIMAP_SPAN = 5000.0
@@ -165,6 +180,8 @@ def decode(calls: list[bw.Call], ships: set[int], avatar: int | None, defs: Any)
             continue
         n.calls += 1
         n.counts[name] += 1
+        if name in READ[ent.name]:
+            n.read[c.at] = f"{ent.name}.{name.removeprefix('.')}"
         t = c.time
         e = c.entity
         if ent is vehicle:

@@ -71,6 +71,19 @@ in a column of its own (`ammoGame`, `damagePartGame`, `reasonGame`).
 | `lost`, `spotted` | the ship | out of sight (no position of either kind for 3 s): `lost` at the last known place, `spotted` where it is seen again; `seconds` the gap |
 | `range` | the ship | each range in metres (`rangeName`: `concealSurface`, `concealAir`, `concealSmokeFiring`, `concealBurning`, `mainBattery`, `mainBatterySpotter`, `secondary`, `torpedo:<ammo>`, `aaNear`, `aaMedium`, `aaFar`, `radar`, `hydro`, `hydroTorpedo`, `subLocator`, `hydrophone`, `fighter`, `smoke`), `inner`, `source`, `applied` (the modifiers), `assumed` (what it rests on that the replay does not say) |
 | `consumable`, `range_on` | the ship | a consumable used: `reason` its kind (the game's `consumableType`), `seconds` it works; a range it switches on for that long |
+| `smoke` | the ship that laid it (empty when it was never seen near) | one puff of a smoke screen: its place, `value` its radius (world units), `seconds` how long it stood, `smokeId` the screen; `how` `end`: it still stood when the recording ended |
+| `heal` | the ship | a repair party: `value` the health the ship gained while it ran, `seconds` how long it ran |
+| `power_up` | the ship | a power-up taken (arms race): `reason` which (`health`, `repair`, `damage`, `reload`, ...) |
+| `command` | the sender | a quick command: `value` the game's number for it, `other` the ship it is about, `toX`, `toZ` the point marked on the map |
+
+Three columns say on every `position` row what the ship was doing, wherever
+the client was told:
+
+| Column | What |
+|---|---|
+| `rudder` | the rudder in degrees, right positive (30 is hard over on most ships) |
+| `throttle` | the engine in tenths of its power, -10 to 10; negative going back, and braking while the ship still runs ahead |
+| `detected` | 1 while the ship was detected by the other side, else 0: the places a ship was seen in, as a heat map |
 
 **Units.** A world unit is not a metre. A battleship at speed covers about 2.4
 of them a second, and a map is about 1,200 across. Placed against the ships'

@@ -58,15 +58,32 @@ player: the match document's `entities` and `players`.
   No ship has a position between leaving and coming back.
 - **The version in the stream** (`streamVersion`): the same as the header's.
 
+- **Zones, score, smoke, power-ups, result** (with the game's definitions):
+  the game sends one value deep inside an entity's state at a time. Every
+  such change of the battles tried lands on a value of its type with no byte
+  left over; the winner told there is the one in the results.
+- **Rudder, engine, detected**: ships turn the way their rudder lies and run
+  ahead as their engine says; the enemies a client sees are detected in 95 to
+  98 of 100 positions.
+
 Everything else read (sinkings, damage, health, shells, torpedoes, where
 shells ended, chat, pickled calls, the players' records, positions) is
 `partial`: in the table or the match document, and kept whole in the
 sidecar.
 
-**Kept but not read** (`raw`), the biggest kinds: position updates not in
-the table (after a ship sank, entities without a player), the frequent
-properties and methods without a reader, the properties of entity creations,
-and every other packet without a reader.
+**Kept but not read** (`raw`). With the game's definitions each kind has its
+name in the count. In a battle of 160,000 items about six in ten are not
+read, and nearly all of those are of no use for a debrief:
+
+| Kind | Share | What |
+|---|---|---|
+| one of each per frame (packets 24, 29, 37) | 15 % | the frame's number and the recording player's own camera |
+| `Vehicle.serverSpeedRaw` | 8 % | the speed, which the positions say too |
+| `Avatar.onCheckGamePing`, `onCheckCellPing` | 8 % | the connection's delay |
+| `Vehicle.regeneratedHealth`, `regenerationHealth`, `regenCrewHpLimit` | 7 % | the part of the health bar a repair party could win back (what it did win back is read: `heal`) |
+| positions not in the table | 6 % | after a ship sank, entities without a player |
+| `Vehicle.syncShipCracks` | 3 % | how a sinking hull breaks |
+| `Vehicle.torpedoLocalPos` | 3 % | where torpedo tubes aim (the torpedoes themselves are read) |
 
 ## Not available
 
@@ -78,9 +95,8 @@ and every other packet without a reader.
 - The ends of shells far from the recording player: the server tells a
   client of the ends near it and of hits on ships it sees. A volley without
   any end has no hit count (`salvo` rows: `endsSeen` 0).
-- The names of entity types, methods, properties and the statistics' keys:
-  they are in the game's definition files, not in the replay. The numbers
-  are kept.
+- Without the game's files, the names of entity types, methods and
+  properties: they are not in the replay. The numbers are kept.
 - Ship names for the ship numbers (use `--ship-names`), and anything else
   that needs the game's own files.
 - Results of clients before 15.x: not in their replays.

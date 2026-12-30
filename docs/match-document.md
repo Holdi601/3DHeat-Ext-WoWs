@@ -36,6 +36,10 @@ the table. The viewer's Match tab reads it. (The code calls it the summary.)
 |---|---|
 | `players` | one entry a ship: name, `ally` or `enemy`, ship number and name, entity, samples, kills, survived; `seen` (damage dealt and received, shells, torpedoes and last health the client saw); `header` (the roster's entry) and `record` (the player's record from the stream, by key number) |
 | `kills` | every sinking: time, victim, killer, cause number, place |
+| `objectives`, `ownerLabels` | the capture zones (letter, place, radius, who held them at the start, seconds a capture takes); owners are numbers, and `ownerLabels` says which is `ally` and which `enemy`. Who held each zone and how far a capture had come at any moment is in the sidecar `<match>.objectives.parquet` (`time`, `event`, `zone`, `owner`, `progress` -100 to 100, positive towards the enemy) |
+| `score`, `scoreRules` | the score at every change, `ally` and `enemy`; the points to win, for holding zones and for sinking ships |
+| `powerUps` | arms race: each power-up's kind, place, from when until when it lay there, and who took it |
+| `winner`, `winnerTeam`, `endReason`, `winnerFrom` | who won and how; from the `results`, or where a replay holds none from what the `battle` said at its end |
 | `chat` | every chat line, with channel and sender |
 | `damageStats` | the recording player's own statistics as the game keeps them: per weapon and kind, a count and an amount (kind 0 is damage dealt) |
 | `avatarPickles` | every pickled call to the recording player, decoded, by method number |

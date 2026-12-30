@@ -121,6 +121,27 @@ def ledger(rep: bw.Replay, idx: np.ndarray, calls: list[bw.Call], dec: st.Decode
     return led, ents, check
 
 
+def by_name(led: sc.Ledger, calls: list[bw.Call], defs: Any, read: dict[int, str], ships: set[int],
+            avatar: int | None) -> None:
+    """
+    With the game's entity definitions: marks what was read by name (`read`, stream offset to name; the values are in
+    the table or the match document), and gives every other call its name, so that the completeness count says what
+    each kind not read is.
+    """
+    for at, name in read.items():
+        if at not in led.marks:
+            led.partial(at, None, name)
+    marked = {led.item_type(c.type, led.rep.stream[c.at : c.at + 12 + len(c.args)])[0] for c in calls if c.at in read}
+    order = list(getattr(defs, "order", None) or defs.entities)
+    for i, n in enumerate(order):
+        for word, members in (("method", [x.name for x in defs.entities[n].methods]),
+                              ("property", [x[0] for x in defs.entities[n].properties])):
+            for k, member in enumerate(members):
+                typ = f"{word} {i + 1}.{k}"
+                if typ not in marked:
+                    led.names.setdefault(typ, f"{n}.{member}")
+
+
 def results(led: sc.Ledger) -> Any:
     """
     The battle's results, as newer clients (15.x) keep them in the stream: a

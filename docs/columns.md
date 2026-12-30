@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **147 columns**:
+What each column means is on [The table](table.md). The table has **151 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -157,3 +157,7 @@ What each column means is on [The table](table.md). The table has **147 columns*
 | 145 | `round` | whole number |
 | 146 | `roundEndReason` | text |
 | 147 | `placed` | text |
+| 148 | `rudder` | decimal |
+| 149 | `throttle` | whole number |
+| 150 | `detected` | whole number |
+| 151 | `smokeId` | whole number |

@@ -59,6 +59,7 @@ import numpy as np
 
 from . import aiming as am
 from . import nearmiss as nmiss
+from . import battle as bt
 from . import bigworld as bw
 from . import events as ev
 from . import ranges as rg
@@ -170,6 +171,11 @@ FRESH_SECONDS = 5.0
 COLUMNS.update(won="i", matchWon="i", round="i", roundEndReason="s", placed="s")
 HINTS["columns"]["extra"] += ["won", "matchWon", "round", "roundEndReason", "placed"]
 
+#: What each ship was ordered (`battle`): on `position` rows its rudder (degrees, right positive), its engine
+#: (tenths of full power, astern negative) and whether it was detected; a `smoke` row's screen.
+COLUMNS.update(rudder="f", throttle="i", detected="i", smokeId="l")
+HINTS["columns"]["extra"] += ["rudder", "throttle", "detected", "smokeId"]
+
 #: How a battle ended, by the results' number (`commonList[4]`), in 3DHeat's words. Checked on 66 battles: 1 always
 #: with one side sunk to the last ship, 9 at the full 20 minutes, 12 and 13 before that with ships left on both sides
 #: (points: 13 in most, 12 also in arms race).
@@ -184,6 +190,8 @@ class Match:
     summary: dict[str, Any] = field(default_factory=dict)
     #: The sidecar `<match>.messages.parquet`: everything not held whole by the table and the summary (Arrow).
     messages: Any = None
+    #: The sidecar `<match>.objectives.parquet`: the capture zones over time (Arrow); None without any.
+    objectives: Any = None
 
     def add(self, **row: Any) -> None:
         for c in COLUMNS:
@@ -710,6 +718,26 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
                      "text": line, "extra": extra or None})
         add("chat", t, e, where(e, t), text=line, reason=channel)
 
+    # What was fought over, and what the ships were ordered (`battle`).
+    fought, sides = None, {}
+    if named is not None:
+        fought = bt.read(rep.stream, idx, calls, defs)
+        sides = bt.teams(creates, lambda e: who(e)["team"] if e in by_entity else "")
+        ends = float(idx["time"].max()) if len(idx) else 0.0
+        zones, zone_rows = bt.objectives(fought, sides)
+        m.objectives = bt.objectives_table(zone_rows) if zone_rows else None
+        bt.fill(m.rows, bt.held(calls, ships, defs, creates, fought.read))
+        events_found["battle"] = {**fought.counts, "zones": len(zones), "zoneChanges": len(zone_rows),
+                                  "smoke": bt.smoke_rows(fought, ends, uses, near, add),
+                                  "repairs": bt.repairs(dec.health, uses, near, add),
+                                  "commands": bt.commands(calls, avatar, defs, lambda a: a if a in by_entity else
+                                                          entity_of_name.get(account.get(a, "")) or in_record.get(a),
+                                                          ships, label, near, add, fought.read)}
+        m.summary = {"objectives": zones, "ownerLabels": {"1": "ally", "2": "enemy"},
+                     "score": bt.score(fought, sides), "scoreRules": bw.plain(fought.rules),
+                     "powerUps": bt.power_ups(fought, bt.power_up_names(params.table if params is not None else None),
+                                              label, near, add)}
+
     def last_seen(e: int, t: float) -> tuple[float, float, float] | None:
         """Where a ship was last seen by `t`, on the minimap too; else where it was first seen after."""
         tr = tracks.get(e)
@@ -772,6 +800,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
             "header": v,
             "record": by_entity.get(e, {}).get("record") if e is not None else None,
         })  # fmt: skip
+    battle_doc = m.summary
     m.summary = {
         "format": "heat3d-wows-match",
         "version": 2,
@@ -803,6 +832,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
         "decoded": dec.found,
         "named": events_found or None,
         "chat": chat,
+        **battle_doc,
         "damageStats": [{"weapon": k[0], "kind": k[1], "count": v[0], "amount": v[1]}
                         for k, v in sorted((st.damage_stats(dec) or {}).items())],
         "avatarPickles": [{"time": round(t, 2), "method": mm, "value": bw.plain(v)} for t, mm, v in dec.pickles],
@@ -813,6 +843,8 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
     # Everything else, whole, in the sidecar; what became of each kind of item in `selfCheck.completeness`.
     led, entities, entity_check = kept.ledger(rep, idx, calls, dec, set(by_entity), avatar, pos_kind, in_table,
                                               death_method, states_call)
+    if fought is not None:
+        kept.by_name(led, calls, defs, {**named.read, **fought.read}, set(by_entity), avatar)
     check: dict[str, Any] = {"entities": entity_check}
     results = kept.results(led)
     m.summary["results"] = results
@@ -823,7 +855,10 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
         check["results"] = {"arenaUniqueID": str(results.get("arenaUniqueID")) == match_id,
                             "playersInRoster": sum(isinstance(p, list) and len(p) > 1 and p[1] in names
                                                    for p in public.values()), "players": len(public)}
-    m.summary.update(outcome(m, results))
+    said = bt.winner(fought, sides, END_REASONS) if fought is not None else None
+    m.summary.update(outcome(m, results, said))
+    if said is not None and results is not None and m.summary.get("winnerFrom") == "results":
+        check["battleResultAgrees"] = said["winner"] == m.summary["winner"] and said["endReason"] == m.summary["endReason"]
     ids = None
     for i, raw in enumerate(rep.raw_blocks):
         if i and raw:
@@ -849,7 +884,24 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
     return m
 
 
-def outcome(m: Match, results: Any) -> dict[str, Any]:
+def outcome(m: Match, results: Any, said: dict[str, Any] | None = None) -> dict[str, Any]:
+    """
+    Who won (`_results_outcome`); where the replay holds no results, what the battle itself said at its end (`said`,
+    `battle.winner`). `winnerFrom` says which of the two it was.
+    """
+    out = _results_outcome(m, results)
+    if out["winner"] is not None:
+        return {**out, "winnerFrom": "results"}
+    if said is None:
+        return out
+    won = [None if t not in ("ally", "enemy") or said["winner"] not in ("ally", "enemy") else int(t == said["winner"])
+           for t in m.rows["team"]]
+    m.rows["won"], m.rows["matchWon"] = won, list(won)
+    m.rows["roundEndReason"] = [said["endReason"]] * len(won)
+    return {**out, **said, "winnerFrom": "battle"}
+
+
+def _results_outcome(m: Match, results: Any) -> dict[str, Any]:
     """
     Who won, from the results newer clients keep in the stream (they are there too when the player left early), written
     into the rows (`won`, `matchWon`, `roundEndReason`) and each player's line; returned is the document's `winner`
