@@ -32,6 +32,9 @@ One row per sample or event, in `<match>.parquet`: 81 columns
 | `pitch`, `roll` | on a position, the ship's pitch and roll (radians) as the game sends them: a ship heels in a turn |
 | `mapSide` | the side of the map the row's team plays in this battle: `1` the team that starts in the south (on a map whose two starts lie east and west, the west), `2` the other; `0` on a row of no team. `team` says ally or enemy of whoever recorded the battle, `mapSide` says which end of the map: found from where each team's ships first appear (their `position` rows), so side 1 is the same end of a map in every battle, and battles recorded by different players line up. The rule: [map sides](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md) |
 | `mapSideFrom` | how `mapSide` was found: `spawn` (from the teams' first positions) or `unknown` (`mapSide` 0: no team, or not two teams with positions) |
+| `won`, `matchWon` | 1 the row's team won, 0 it lost or drew, empty where the replay does not hold the result |
+| `round`, `roundEndReason` | always 1; how the battle ended (`elimination`, `time`, `objective`, `draw`, `other`), empty where unknown |
+| `placed` | how a death or kill out of sight was placed: `last sample`, the last place the ship was seen |
 
 | `event` | On the row of | What |
 |---|---|---|

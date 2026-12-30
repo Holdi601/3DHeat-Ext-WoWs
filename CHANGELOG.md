@@ -2,6 +2,13 @@
 
 ## 0.15.0
 
+- Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,
+  for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
+  table's footer (`heat3d_check`), in the match document (`selfCheck.check`) and on one `HEAT3D_CHECK` line per file
+  (https://github.com/Holdi601/3DHeat/blob/main/docs/converters.md#the-verdict).
+- Who won is on every row: `won`, `matchWon`, `round`, `roundEndReason`, read from the battle's result in the replay.
+- Ships sunk while the recording player did not see them keep their death and kill, at the last place they were seen
+  (`placed` = `last sample`), and ships only ever seen on the minimap have positions too.
 - Aim and dispersion of every main-battery volley ([docs/aim.md](docs/aim.md)): one `salvo` row per volley at its
   aim point, with the dispersion ellipse from the gun's parameters (`dispH`, `dispV`, `sigma`; on the water
   `ellipseSide`, `ellipseAlong` with the fall angle `fall`), the target and where it was when the shells arrived,

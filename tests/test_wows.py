@@ -208,3 +208,79 @@ def test_version_names_the_command(capsys):
     with _pytest.raises(SystemExit):
         _cli.main(["--version"])
     assert capsys.readouterr().out.strip() == f"heat3d-wows-replay {__version__}"
+
+
+def results_packet(winner: int = 0, how: int = 1) -> bytes:
+    """The results as 15.x clients keep them: a length and a JSON object; the fields this converter reads."""
+    def line(account: int, name: str, team: int, afloat: bool, sunk: int) -> list:
+        r: list = [0] * 40
+        r[0], r[1], r[6], r[21], r[22], r[32] = account, name, team, afloat, 12, sunk
+        return r
+
+    text = json.dumps({
+        "arenaUniqueID": ARENA, "commonList": [ARENA, 1, 1, winner, how, 0, "regular", 36, 12, 1, "x"],
+        "playersPublicInfo": {"1": line(1, "me", 0, True, 1), "2": line(2, "friend", 0, True, 0),
+                              "3": line(3, "foe", 1, False, 0)}}).encode()
+    return bw.packet(34, 43.0, struct.pack("<I", len(text)) + text)
+
+
+def test_every_row_says_who_won():
+    for winner, word in ((0, "ally"), (1, "enemy")):
+        m = read(bw.encipher([HEADER], stream() + results_packet(winner), KEY))
+        assert m.summary["winner"] == word and m.summary["endReason"] == "elimination"
+        won = {t: {w for t2, w in zip(m.rows["team"], m.rows["won"]) if t2 == t} for t in ("ally", "enemy")}
+        assert won == {"ally": {int(word == "ally")}, "enemy": {int(word == "enemy")}}
+        assert m.rows["won"] == m.rows["matchWon"] and set(m.rows["round"]) == {1}
+    foe = next(p for p in m.summary["players"] if p["name"] == "foe")
+    assert foe["results"] == {"team": 1, "survived": False, "lifeTime": 12, "kills": 0}
+
+
+def test_without_results_or_with_another_layout_the_winner_stays_empty():
+    assert read(replay()).summary["winner"] is None
+    m = read(bw.encipher([HEADER], stream() + results_packet(winner=36), KEY))
+    assert m.summary["winner"] is None and set(m.rows["won"]) == {None}
+
+
+def test_a_ship_sunk_out_of_sight_is_kept_where_it_was_last_seen():
+    out = bytearray(bw.packet(8, 0.0, states_call()))
+    for i in range(301):
+        t = i / 7
+        go = max(0.0, t - 30.0)
+        out += bw.packet(10, t, position(ALLY, -100.0, 2.0 * go, 0.0))
+        if t <= 31.0:
+            out += bw.packet(10, t, position(ENEMY, 300.0 - go, 300.0, -math.pi / 2))
+        out += bw.packet(44, t, own(2.4 * go, -200.0, math.pi / 2))
+        if i == 280:
+            out += bw.packet(8, t, struct.pack("<III", AVATAR, 83, 12) + struct.pack("<III", ENEMY, OWN, 17))
+    m = read(bw.encipher([HEADER], bytes(out), KEY))
+    d = m.rows["event"].index("death")
+    assert m.rows["player"][d] == "foe" and m.rows["placed"][d] == "last sample"
+    assert m.rows["x"][d] == pytest.approx(299.0, abs=0.3) and m.rows["event"].count("kill") == 1
+
+
+def test_a_ship_only_the_minimap_shows_has_positions():
+    from types import SimpleNamespace
+
+    from heat3d_ext_wows import named, replay as rp
+
+    got: list = []
+    n = SimpleNamespace(minimap=[(1.0, ENEMY, 0x12345678), (2.0, ENEMY, 0x12345678)])
+    if named.minimap(0x12345678) is None:
+        pytest.skip("not a place on the minimap")
+    seen: dict = {}
+    counts = rp._minimap_rows(n, {}, {ENEMY}, {}, lambda e, t, who, pos, **kw: got.append((e, who)), seen)
+    assert counts["positions"] == 2 and got == [("position", ENEMY)] * 2 and len(seen[ENEMY]) == 2
+
+
+def test_the_verdict_is_in_the_written_file_and_on_stdout(tmp_path, capsys):
+    from heat3d_ext_wows import heat3d_check
+
+    (tmp_path / "a.wowsreplay").write_bytes(bw.encipher([HEADER], stream() + results_packet(), KEY))
+    out = tmp_path / "out"
+    assert main([str(tmp_path), "-o", str(out)]) == 0
+    v = heat3d_check.read(stored(out, f"{ARENA}.parquet"))
+    assert v["game"] == "wows" and {c["id"]: c["ok"] for c in v["checks"]}["winner"] is True
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("HEAT3D_CHECK "))
+    said = json.loads(line[len("HEAT3D_CHECK "):])
+    said.pop("file")
+    assert said == v

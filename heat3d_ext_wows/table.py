@@ -21,6 +21,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from . import heat3d_check
+
 #: Column kinds: d float64, f float32, i int8, l int64, s text (dictionary-encoded).
 _TYPES = {"d": pa.float64(), "f": pa.float32(), "i": pa.int8(), "l": pa.int64()}
 
@@ -59,7 +61,8 @@ def write(out: str | Path, map_id: str, match: str, rows: dict[str, list], kinds
           hints: dict[str, Any], summary: dict[str, Any]) -> tuple[Path, Path]:
     data, doc = paths(out, map_id, match)
     data.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(table(rows, kinds, hints), data, compression="snappy", row_group_size=256_000)
+    checked = heat3d_check.stamp(table(rows, kinds, hints), summary, heat3d_check.game_of(summary))
+    pq.write_table(checked, data, compression="snappy", row_group_size=256_000)
     doc.write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     return data, doc
 

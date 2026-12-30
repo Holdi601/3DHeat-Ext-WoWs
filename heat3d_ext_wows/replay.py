@@ -154,6 +154,16 @@ CLASSES = {"A": "aircraft carrier", "B": "battleship", "C": "cruiser", "D": "des
 
 FRESH_SECONDS = 5.0
 
+#: Who won, on every row (3DHeat's data-formats page), where the replay holds the results; and where a death or kill
+#: row is not placed by a sample of that moment, how it was (`placed`).
+COLUMNS.update(won="i", matchWon="i", round="i", roundEndReason="s", placed="s")
+HINTS["columns"]["extra"] += ["won", "matchWon", "round", "roundEndReason", "placed"]
+
+#: How a battle ended, by the results' number (`commonList[4]`), in 3DHeat's words. Checked on 66 battles: 1 always
+#: with one side sunk to the last ship, 9 at the full 20 minutes, 12 and 13 before that with ships left on both sides
+#: (points: 13 in most, 12 also in arms race).
+END_REASONS = {1: "elimination", 9: "time", 12: "objective", 13: "objective"}
+
 
 @dataclass
 class Match:
@@ -344,6 +354,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
     for victim, (t, k, r) in zip(best_victims, best):
         deaths[victim] = (t, k, r)
 
+    seen_at: dict[int, list] = {}  # when and where each ship was seen, on the minimap too (`_minimap_rows`)
     in_table: set[int] = set()  # the position packets that are rows (by offset), for the completeness count
     for e, t in sorted(tracks.items()):
         w = who(e)
@@ -637,7 +648,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
         events_found["aircraft"] = un.aircraft(named, params.planes if params is not None else {}, add)
         events_found["torpedoUnits"] = un.torpedoes(dec, named, reach, add, about_ammo)
         events_found["drops"] = un.drops(named, add, lambda o, pid: ammo(o, pid, "shell"))
-        events_found["minimap"] = _minimap_rows(named, tracks, deaths, add)
+        events_found["minimap"] = _minimap_rows(named, tracks, set(by_entity), deaths, add, seen_at)
         # Ranges: one row per ship and range when it is first seen; consumables as they are used.
         first = {e: float(t.time[0]) for e, t in tracks.items() if len(t.time)}
         for e, rs in ranges_of.items():
@@ -679,6 +690,14 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
                      "text": line, "extra": extra or None})
         add("chat", t, e, where(e, t), text=line, reason=channel)
 
+    def last_seen(e: int, t: float) -> tuple[float, float, float] | None:
+        """Where a ship was last seen by `t`, on the minimap too; else where it was first seen after."""
+        tr = tracks.get(e)
+        times = seen_at.get(e) or ([] if tr is None else [(float(a), (float(x), float(y), float(z))) for a, x, y, z in
+                                                          zip(tr.time, tr.x, tr.y, tr.z)])
+        before = [p for a, p in times if a <= t + 0.5]
+        return before[-1] if before else times[0][1] if times else None
+
     kills = []
     for victim, (t, killer, cause) in sorted(deaths.items(), key=lambda kv: kv[1][0]):
         vw = who(victim)
@@ -691,11 +710,17 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
             kill.update(x=float(vt.x[i]), y=float(vt.y[i]), z=float(vt.z[i]))
             m.add(match=match_id, map=map_id, time=t, battleTime=_bt(t, start), event="death",
                   x=vt.x[i], y=vt.y[i], z=vt.z[i], other=kill["killer"], reason=str(cause), **vw)
+        elif (at := last_seen(victim, t)) is not None:
+            # Sunk out of sight: still a death, where the ship was last seen.
+            kill.update(x=at[0], y=at[1], z=at[2], placed="last sample")
+            add("death", t, victim, at, other=kill["killer"], reason=str(cause), placed="last sample")
         k = _fresh(tracks.get(killer), t) if kw and killer != victim else None
         if k is not None:
             kt = tracks[killer]
             m.add(match=match_id, map=map_id, time=t, battleTime=_bt(t, start), event="kill",
                   x=kt.x[k], y=kt.y[k], z=kt.z[k], other=vw["player"], reason=str(cause), **kw)
+        elif kw and killer != victim and (at := last_seen(killer, t)) is not None:
+            add("kill", t, killer, at, other=vw["player"], reason=str(cause), placed="last sample")
         kills.append(kill)
 
     players = []
@@ -778,6 +803,7 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
         check["results"] = {"arenaUniqueID": str(results.get("arenaUniqueID")) == match_id,
                             "playersInRoster": sum(isinstance(p, list) and len(p) > 1 and p[1] in names
                                                    for p in public.values()), "players": len(public)}
+    m.summary.update(outcome(m, results))
     ids = None
     for i, raw in enumerate(rep.raw_blocks):
         if i and raw:
@@ -798,6 +824,41 @@ def read(buf: bytes, name: str = "replay", ship_names: dict[str, str] | None = N
     m.summary.setdefault("selfCheck", {}).update(completeness=completeness, **check)
     m.summary["selfCheck"]["mapSide"] = map_side(m.rows)
     return m
+
+
+def outcome(m: Match, results: Any) -> dict[str, Any]:
+    """
+    Who won, from the results newer clients keep in the stream (they are there too when the player left early), written
+    into the rows (`won`, `matchWon`, `roundEndReason`) and each player's line; returned is the document's `winner`
+    (ally, enemy), `winnerTeam`, `endReason` and `battleSeconds`.
+
+    `commonList[3]` is the winning team, `[4]` how, `[8]` the battle's seconds; a player's record has the account's name
+    at 1, the team at 6, afloat at 21, the seconds lived at 22 and ships sunk at 32. Checked on 66 battles: every one of
+    the 29 with one side sunk names the other as winner, afloat is what the stream's deaths say, ships sunk are its kills.
+    """
+    n = len(m.rows["event"])
+    m.rows["round"] = [1] * n
+    common, public = (results.get(k) if isinstance(results, dict) else None for k in ("commonList", "playersPublicInfo"))
+    if not isinstance(common, list) or len(common) < 9 or not isinstance(public, dict):
+        return {"winner": None}
+    lines = {p["name"]: p for p in m.summary["players"]}
+    side: dict[Any, set[str]] = {}
+    for r in public.values():
+        if isinstance(r, list) and len(r) > 32 and r[1] in lines and r[6] in (0, 1):
+            side.setdefault(r[6], set()).add(lines[r[1]]["team"])
+            if isinstance(r[21], bool):
+                lines[r[1]]["results"] = {"team": r[6], "survived": r[21], "lifeTime": r[22], "kills": r[32]}
+    out: dict[str, Any] = {"winner": None, "battleSeconds": common[8]}
+    # The layout is the game's own and may move: the two teams must be exactly the roster's two sides.
+    if sorted(side) != [0, 1] or any(len(v) != 1 for v in side.values()) or side[0] == side[1]:
+        return out
+    if common[3] not in side or isinstance(common[3], bool):
+        return out
+    winner = next(iter(side[common[3]]))
+    reason = END_REASONS.get(common[4], "other")
+    won = [None if t not in ("ally", "enemy") else int(t == winner) for t in m.rows["team"]]
+    m.rows["won"], m.rows["matchWon"], m.rows["roundEndReason"] = won, list(won), [reason] * n
+    return {**out, "winner": winner, "winnerTeam": common[3], "endReason": reason}
 
 
 def map_side(rows: dict[str, list]) -> dict[str, Any]:
@@ -825,7 +886,8 @@ def map_side(rows: dict[str, list]) -> dict[str, Any]:
 LOST_SECONDS = 3.0
 
 
-def _minimap_rows(n: nm.Named, tracks: dict[int, bw.Track], deaths: dict, add: Any) -> dict[str, int]:
+def _minimap_rows(n: nm.Named, tracks: dict[int, bw.Track], ships: set[int], deaths: dict, add: Any,
+                  seen_at: dict[int, list]) -> dict[str, int]:
     """
     The minimap's ship positions where the ship has no position packet within `units.NEAR` seconds (`position`
     rows with `how` minimap: x and z on the minimap's 2.44-unit grid, y 0), and when each ship drops out of sight
@@ -834,10 +896,12 @@ def _minimap_rows(n: nm.Named, tracks: dict[int, bw.Track], deaths: dict, add: A
     by: dict[int, list[tuple[float, tuple[float, float, float]]]] = {}
     for t, e, packed in n.minimap:
         got = nm.minimap(packed)
-        if got is not None and e in tracks:
+        if got is not None and e in ships:  # a ship may be on the minimap only, never in a position packet
             by.setdefault(e, []).append((t, got))
     counts = {"positions": 0, "lost": 0, "spotted": 0}
-    for e, tr in tracks.items():
+    empty = bw.Track(*(np.zeros(0) for _ in range(5)))
+    for e in sorted({*tracks, *by}):
+        tr = tracks.get(e, empty)
         end = deaths[e][0] if e in deaths else math.inf
         seen = [(float(t), (float(x), float(y), float(z))) for t, x, y, z in zip(tr.time, tr.x, tr.y, tr.z)]
         for t, (x, z, yaw) in by.get(e, ()):
@@ -850,6 +914,7 @@ def _minimap_rows(n: nm.Named, tracks: dict[int, bw.Track], deaths: dict, add: A
                 seen.append((t, (x, 0.0, z)))
                 counts["positions"] += 1
         seen.sort(key=lambda s: s[0])
+        seen_at[e] = seen
         for (t0, p0), (t1, p1) in zip(seen, seen[1:]):
             if t1 - t0 > LOST_SECONDS and t0 < end:
                 add("lost", t0, e, p0, seconds=round(t1 - t0, 2))

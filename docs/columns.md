@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **125 columns**:
+What each column means is on [The table](table.md). The table has **130 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -135,3 +135,8 @@ What each column means is on [The table](table.md). The table has **125 columns*
 | 123 | `salvoHit` | whole number |
 | 124 | `mapSide` | whole number |
 | 125 | `mapSideFrom` | text |
+| 126 | `won` | whole number |
+| 127 | `matchWon` | whole number |
+| 128 | `round` | whole number |
+| 129 | `roundEndReason` | text |
+| 130 | `placed` | text |
