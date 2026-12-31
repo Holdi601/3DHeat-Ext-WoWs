@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
+
+**On Windows, and you use this program on its own (without the 3DHeat app)? Please download this version once by hand.**
+Versions before this one close when they try to update themselves, and stay the old version.
+
+1. Close the program.
+2. Under **Assets** below, click the file that ends in `windows-x64.zip`.
+3. Unpack it into a new folder and start the program from there. Your settings stay; the old folder can go.
+
+You only do this once: from this version on, the program's own update works. Tools you installed in the 3DHeat app are
+updated by the app; there is nothing to do.
 
 - What a battle was fought over, read with the game's definitions: the capture zones (`objectives` in the match
   document, who held them and how far captures had come in `<match>.objectives.parquet`), the score over the battle
@@ -18,9 +28,6 @@
   ship's own frame, `missPassUp` for short shells, `impactX/Y/Z`, `fromX/Y/Z`, `missCalc` (0 where the replay holds
   the shell's end), `burst` (the volley), `missNear` and, for HE, `missSplash`. Accuracy 14 m
   (`selfCheck.aim.nearAccuracy`), checked on 30 local replays.
-
-## 0.15.0
-
 - Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,
   for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
   table's footer (`heat3d_check`), in the match document (`selfCheck.check`) and on one `HEAT3D_CHECK` line per file
@@ -58,6 +65,10 @@
 - Textures shrunk for a map are shrunk channel by channel: Pillow weighted an RGBA picture's colour by its alpha,
   which blackened a ground tile's weight picture wherever its fourth layer's weight (alpha) is 0.
 - Maps and packs extracted before 0.15.0 count as outdated, so the program's extract makes them again.
+- A check for new maps reads a game's item lists and hashes its big archives again only when the game or the tool changed,
+  and no longer holds the PC up while it runs.
+- Converted matches go to the 3DHeat library's own folder for the game by default, so they show up in the Library by
+  themselves. Matches converted before stay where they are.
 
 ## 0.14.0
 
