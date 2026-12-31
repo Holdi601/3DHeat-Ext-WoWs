@@ -138,6 +138,20 @@ def test_a_volley_stopped_by_an_island_is_cover_not_luck():
     assert r["stopped"] == 1 and "reason" not in r
 
 
+def test_a_target_sunk_while_the_shells_flew_is_no_miss_of_the_aim():
+    to = [(dx, 0.0, 400.0) for dx in (-1.0, -0.3, 0.3, 1.0)]
+    ships = {1: _ship("ally", 0.0, 0.0), 2: SimpleNamespace(**vars(_ship("enemy", 0.0, 400.0)))}
+    ships[2].at = lambda t: (0.0, 400.0, math.pi / 2)
+    r = am.analyse(_volley(to), DISP, SHELL, ships, {}, random.Random(5), {2: 11.0})  # fired at 10, lands ~17
+    assert r["target"] == 2 and r["hits"] == 0 and r["reason"] == "sunk" and r["luckJudged"] == 0
+    # sunk the moment the shells came down (they may have sunk it): an ordinary volley
+    r = am.analyse(_volley(to), DISP, SHELL, ships, {}, random.Random(5), {2: 10.0 + r["seconds"] - 0.2})
+    assert "reason" not in r
+    # sunk before the guns fired: no target at all
+    r = am.analyse(_volley(to), DISP, SHELL, ships, {}, random.Random(5), {2: 9.0})
+    assert "target" not in r
+
+
 def test_lead_and_manoeuvre_are_told_apart():
     rng = random.Random(2)
     # Aimed where a target running north at 1 unit/s would be 7 s on; it turned east at 12 s instead.

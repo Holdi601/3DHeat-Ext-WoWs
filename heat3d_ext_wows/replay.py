@@ -521,7 +521,7 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
         ships_now = {e: s_ for e, s_ in ships_now.items() if s_ is not None}
         dead_at = {v: d[0] for v, d in deaths.items()}
         for vi, vo in enumerate(aim.volleys):
-            res = aim.analyse(vo, ships_now, ended_at)
+            res = aim.analyse(vo, ships_now, ended_at, dead_at)
             if res is None:
                 continue
             tgt, also = res.pop("target", None), res.pop("alsoNear", None)
@@ -1186,11 +1186,12 @@ class _Aim:
         return nmiss.volley_rows(v.shells, plane, math.tan(fall), ends, t_arr, v.owner, ships, target, dead_at,
                               nmiss.splash_of(self.by_id.get(v.params)), tally)
 
-    def analyse(self, v: am.Volley, ships: dict[int, am.Ship], ended: dict) -> dict[str, Any] | None:
+    def analyse(self, v: am.Volley, ships: dict[int, am.Ship], ended: dict,
+                dead_at: dict[int, float] | None = None) -> dict[str, Any] | None:
         d = self.disp(v.owner)
         if d is None:
             return None
-        r = am.analyse(v, d, self.by_id.get(v.params), ships, ended, self.rng)
+        r = am.analyse(v, d, self.by_id.get(v.params), ships, ended, self.rng, dead_at)
         if r is not None:
             r.pop("shellSide", None)
             r.pop("shellUp", None)

@@ -25,6 +25,8 @@ spread. This works for every ship whose shells the recording client saw, not onl
   mostly by an island (`stopped`, the volley's count). Its end says nothing of the flight time (`seconds` is from
   the shells that flew on). When most of a volley stopped so and none hit, cover took it, not the aim or luck:
   `reason` `cover`, and its luck is not judged (`luckJudged` 0).
+- A volley whose target sank more than a second before the shells came down (to someone else's fire), none hitting,
+  has `reason` `sunk` and no luck judged: nothing was left to hit. A ship sunk before the guns fired is no target.
 - A hit the reader could not place on a hull (struck far from the middle, or the target's position a little old)
   whose volley's analysis found the target there gets that target on its `impact` row, so the salvo's `hits` and
   its impacts agree.

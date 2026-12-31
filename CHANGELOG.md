@@ -27,6 +27,9 @@
   volley now hold its own shells (before, a 6+2 split could show as 4+4).
 - A hit the reader could not place on a hull, found on the target by the volley's analysis, names that target on
   its `impact` row.
+- A volley whose target sank to someone else's fire more than a second before the shells came down, none hitting,
+  says so (`reason` `sunk`, no luck judged); a ship sunk before the guns fired is no volley's target.
+- The tests build map levels with a small ground picture: the full 8192 pixels took over 3 GB per test.
 
 ## 0.15.0
 

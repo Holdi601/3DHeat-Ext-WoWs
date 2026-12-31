@@ -39,6 +39,8 @@ VOLLEY_SECONDS = 2.0
 OFF_SHIP = frozenset({0, 8, 32, 34, 64, 72})
 #: A shell that ended off any ship before this share of the aim's range was stopped on its way (an island, mostly).
 STOPPED_SHARE = 0.8
+#: A target that sank more than this many seconds before the shells came down was gone before they arrived.
+SUNK_BEFORE = 1.0
 #: World units beyond a ship's half-length within which a shell's end on an unnamed ship is that ship's.
 REACH = 2.0
 #: Monte Carlo draws per volley for the expected hits and the grouping.
@@ -426,12 +428,16 @@ def _wrap(a: float) -> float:
 
 
 def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
-            ended: dict[tuple[int, int], tuple[float, int, int | None]], rng: random.Random) -> dict[str, Any] | None:
+            ended: dict[tuple[int, int], tuple[float, int, int | None]], rng: random.Random,
+            dead_at: dict[int, float] | None = None) -> dict[str, Any] | None:
     """
     One volley's aim, spread and outcome, as the `salvo` row's columns. `ended` maps (shooter, shot number) to
     (time, hit type, ship struck or None, place or None); `ships` every ship by entity; `shell` the shell's
-    parameters. `hitShots` (popped by the reader): the shot numbers that struck the target.
+    parameters; `dead_at` when each sunk ship sank. `hitShots` (popped by the reader): the shot numbers that struck
+    the target. A ship sunk before the guns fired is no target; one sunk while the shells flew, none hitting, gives
+    `reason` `sunk`: the miss says nothing of the aim.
     """
+    dead_at = dead_at or {}
     sh = v.shells
     plane = plane_of(sh)
     if plane is None:
@@ -498,7 +504,7 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
     t_arr = arrive if arrive is not None else v.time + (flight if flight else R * UNIT_METRES / max(speed, 1.0) / 2.0)
     cands: list[tuple[float, int, tuple[float, float, float]]] = []
     for e, s in ships.items():
-        if e == v.owner or (shooter is not None and s.team == shooter.team):
+        if e == v.owner or (shooter is not None and s.team == shooter.team) or dead_at.get(e, math.inf) < v.time:
             continue
         p = s.at(t_arr)
         if p is None:
@@ -570,8 +576,13 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
     below, at = luck_of(hits, n, p_aim_true, rho)
     # Most shells stopped on the way and none hit: cover took the volley (`reason` "cover"), not the aim or luck.
     covered = hits == 0 and sum(stopped) * 2 >= n
+    # Sunk by someone else while the shells flew (a second before they came down counts: these shells may have
+    # sunk it): nothing was left to hit.
+    sunk = hits == 0 and not covered and dead_at.get(target, math.inf) < t_arr - SUNK_BEFORE
     row.update(hits=hits, luckP=below + at / 2, luckBelow=below, luckAt=at, luckRho=rho,
-               luckJudged=1 if R * UNIT_METRES >= LUCK_FROM and not covered else 0, hitShots=mine)
+               luckJudged=1 if R * UNIT_METRES >= LUCK_FROM and not covered and not sunk else 0, hitShots=mine)
     if covered:
         row["reason"] = "cover"
+    elif sunk:
+        row["reason"] = "sunk"
     return row
