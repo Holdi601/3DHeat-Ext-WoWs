@@ -2,15 +2,22 @@
 
 ## 0.15.0
 
-**On Windows, and you use this program on its own (without the 3DHeat app)? Please download this version once by hand.**
-Versions before this one close when they try to update themselves, and stay the old version.
+- **See your aim and your luck for every salvo.** Where you aimed, how the shells spread, whether the lead was
+  right, and how many hits that aim should have brought. Needs 3DHeat 0.3.0 to be shown; convert older matches again
+  to get it.
+- **See the shells that narrowly missed a ship.** Short, over or beside, how far, and from whom.
+- **The whole battle is there.** Capture zones and score, smoke screens, power-ups, repairs, the winner, and ships
+  sunk out of sight.
+- **Islands and trees look like the game's.** They have their own pictures and shapes instead of plain colours.
+  Extract your maps again to get this.
+- **Converted matches show up in the Library by themselves.** A folder you chose yourself stays as it is, and
+  matches converted before stay where they are.
+- **Coming from 0.14.0 or older:** updating inside the old program does not work on Windows. Close it, click the
+  file that ends in `windows-x64.zip` under **Assets** on this page, unpack it into a new folder and start it from
+  there. Your settings stay. You do this only once: after that, updates install themselves. If you use the 3DHeat
+  app, it updates its tools for you.
 
-1. Close the program.
-2. Under **Assets** below, click the file that ends in `windows-x64.zip`.
-3. Unpack it into a new folder and start the program from there. Your settings stay; the old folder can go.
-
-You only do this once: from this version on, the program's own update works. Tools you installed in the 3DHeat app are
-updated by the app; there is nothing to do.
+### Details
 
 - What a battle was fought over, read with the game's definitions: the capture zones (`objectives` in the match
   document, who held them and how far captures had come in `<match>.objectives.parquet`), the score over the battle

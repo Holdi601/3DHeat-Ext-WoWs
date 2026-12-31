@@ -48,7 +48,7 @@ def test_tasks(tmp_path, monkeypatch):
     replays, catalog, maps, models = standalone_spec.SPEC.tasks
     src, out = replays.inputs
     assert src.default(levels) == str(game / "replays")
-    assert out.default(levels) == str(paths.data_dir() / "matches" / "wows")
+    assert out.default(levels) == str(paths.converted_dir("wows"))
     assert replays.argv({"src": "r", "out": "o"}, levels) == ["heat3d-wows-replay", "r", "-o", "o"]
     assert catalog.argv({"out": "c.json"}, levels) == ["heat3d-wows-replay", "catalog", "-o", "c.json", "--game", str(game)]
     assert models.argv({"out": "m"}, levels)[:4] == ["heat3d-wows-replay", "models", "-o", "m"]
