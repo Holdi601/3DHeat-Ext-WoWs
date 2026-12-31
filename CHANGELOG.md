@@ -11,7 +11,11 @@
 - Influence rows in their own side file `<match>.influences.parquet` (role `influences`, row format 4 in the file's
   metadata), never in the main table: fitted items from the ship's state, consumables while they work, `shootShift`
   as `inflOn` `incoming`; sizes from GameParams; `selfCheck.influences` names the file. Triggered skill
-  parts, combat instructions, map buffs and turret damage are listed as not recorded.
+  parts, combat instructions and turret damage are listed as not recorded.
+- A map's or mode's buffs (`state.buffs.buffItems`, read from the ship's create packet, its `state` updates and the
+  nested property updates, packet type 35) that change the main battery: `inflKind` `buff`, from the packet that
+  added it to the one that took it away, sizes from the buff's entry at its level. `events.buffs` counts every buff
+  read, also those that change no gun.
 
 ## 0.15.0
 

@@ -9,6 +9,8 @@ Where each part comes from:
 - **What a ship carries** is in the replay (`ranges.Loadout`: `shipConfig` and `crewModifiersCompactParams` of the
   ship's entity-create packet). A ship never seen up close has none: it gets no rows, never a guess.
 - **When a consumable works**: `ranges.consumable_uses` (`onConsumableUsed`, cut short by `onConsumableInterrupted`).
+- **A map's or mode's buffs** (a captured point's, say): `buffs.read`, from the ship's `state.buffs`; their sizes from
+  the buff's own entry in the table at the level the replay gives.
 - **The sizes** are the game's own, from its parameter table: each item's `modifiers` (per ship class where the table
   gives one per class), a consumable's `logic` (`modifiers`, `artilleryDistCoeff`, `boostCoeff`, `reloadBoostCoeff`).
 
@@ -42,7 +44,7 @@ LOGIC: dict[tuple[str, str], str] = {
     ("weaponReloadBooster", "reloadBoostCoeff"): "GMShotDelay",
 }
 #: What World of Warships has that this converter does not write (yet): `selfCheck.influences.notRecorded`.
-NOT_RECORDED = ("triggered-skill", "combat-instruction", "map-buff", "turret-damaged")
+NOT_RECORDED = ("triggered-skill", "combat-instruction", "turret-damaged")
 
 
 def _factor(v: Any, cls: str) -> float | None:
@@ -122,10 +124,11 @@ def consumable(table: rg.Table, lo: rg.Loadout, kind: str, cls: str) -> list[tup
 
 def rows(table: rg.Table, fits: dict[int, rg.Loadout | None], cls_of: Callable[[int], str],
          uses: Iterable[tuple[float, int, str, float]], first: dict[int, float], start: float,
-         add: Callable[..., None]) -> int:
+         add: Callable[..., None], buffs: Iterable[Any] = ()) -> int:
     """
     Writes the influence rows through `add(time, entity, **columns)`: fitted items once per ship, at the moment it was
-    first seen, from the battle's start with no end; consumables while they work. Returns how many.
+    first seen, from the battle's start with no end; consumables while they work; buffs (`buffs.Buff`) while the ship
+    had them. Returns how many.
     """
     n = 0
     for e, lo in fits.items():
@@ -146,6 +149,15 @@ def rows(table: rg.Table, fits: dict[int, rg.Loadout | None], cls_of: Callable[[
             what = hi.Influence(f"consumable:{kind}", kind, "consumable", effect, MODIFIERS[key][0], factor=round(f, 4),
                                 size_source="game-files", on=on)
             add(t, e, **hi.row(what, hi.Span(t, until)))
+            n += 1
+    from . import buffs as bf
+
+    for b in buffs:
+        name = table.name(b.params_id)
+        for key, on, f, effect in changes(bf.modifiers(table.get(b.params_id), b.level), cls_of(b.entity)):
+            what = hi.Influence(f"buff:{name}", name, "buff", effect, MODIFIERS[key][0], factor=round(f, 4),
+                                size_source="game-files", on=on)
+            add(b.time, b.entity, **hi.row(what, hi.Span(b.time, b.until)))
             n += 1
     return n
 

@@ -717,8 +717,12 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
                                    "event": infl.EVENT, "entity": e, "player": w["player"], "team": w["team"],
                                    "vehicle": w["vehicle"], **kw})
 
+            from . import buffs as bf
+
+            had = bf.read(rep.stream, idx, defs, creates, [c for c in calls if c.type == 7])
             events_found["influences"] = infl.rows(table, fits, class_of_ship, uses, first,
-                                                   float(start) if start is not None else 0.0, keep)
+                                                   float(start) if start is not None else 0.0, keep, had)
+            events_found["buffs"] = len(had)
         links = Counter(k.get("matchedBy") for parts in kinds for k in parts)
         on_ship = [i for i in impacts if i.ship is not None]
         events_found["damageLinks"] = {

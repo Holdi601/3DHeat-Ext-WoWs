@@ -171,6 +171,9 @@ this match".
   battle's start, with no end (`inflTo` empty). The row's time is when the ship was first seen.
 - **Consumables while they work** (`onConsumableUsed`, cut short by `onConsumableInterrupted`): the spotter plane's
   longer range (and smaller spread where the game gives it), the main battery reload booster.
+- **A map's or mode's buffs** (`inflKind` `buff`), such as those of a captured point or of a game mode, while the
+  ship had them: the ship's `state.buffs` names each buff's entry in the parameter table and its level. Only buffs that
+  change the main battery give rows; `events.buffs` in the match file counts all of them.
 - **What a ship does to the shells fired at it** (`inflOn` `incoming`). Concealment System Modification 1 makes them
   spread 5 % wider (`shootShift` 1.05).
 - **What changes:** `spread` (the dispersion), `reload`, `range`, `traverse`, `ammoSwitch` (the reload after a change
@@ -180,7 +183,9 @@ this match".
   install there are no rows.
 
 **Not written** (`selfCheck.influences.notRecorded`): a skill's part that works only once it triggers (when it
-triggered is not read yet), combat instructions, map buffs, and damaged turrets. A ship that was never seen up close
+triggered is not read yet: the replay holds one packed number per ship, `triggeredSkillsData`, whose parts are not
+worked out), combat instructions, and damaged turrets (the replay sends each part's health,
+`receiveHitLocationStateChange`, but which number is which turret is not worked out). A ship that was never seen up close
 has no fitting in the replay and gets no rows. A modifier of 1, and modifiers that do not touch the main battery
 (fire chance, detection, secondaries), give no row.
 
