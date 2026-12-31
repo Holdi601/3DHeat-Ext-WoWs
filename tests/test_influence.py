@@ -1,0 +1,85 @@
+"""Influence rows: a synthetic parameter table and loadout, no replay or install needed."""
+
+from heat3d_ext_wows import influence as infl
+from heat3d_ext_wows import ranges as rg
+
+TABLE = {
+    "PASA001_Test": {"id": 1, "typeinfo": {"type": "Ship", "species": "Cruiser"},
+                     "ShipAbilities": {"AbilitySlot0": {"abils": [["PCY_Spotter", "V1"], ["PCY_Booster", "V1"]]}}},
+    "PCM_Aim": {"id": 10, "typeinfo": {"type": "Modernization"}, "modifiers": {"GMIdealRadius": 0.93}},
+    "PCM_Hide": {"id": 11, "typeinfo": {"type": "Modernization"},
+                 "modifiers": {"shootShift": 1.05, "visibilityDistCoeff": {"Cruiser": 0.9}}},
+    "PCM_Mixed": {"id": 12, "typeinfo": {"type": "Modernization"},
+                  "modifiers": {"GMShotDelay": 0.88, "GMRotationSpeed": 0.87}},
+    "PCM_Nothing": {"id": 13, "typeinfo": {"type": "Modernization"}, "modifiers": {"GMShotDelay": 1.0}},
+    "PCEF_Flag": {"id": 20, "typeinfo": {"type": "Exterior", "species": "Flags"}, "modifiers": {"burnProb": 1.05}},
+    "PCW_Crew": {"id": 30, "typeinfo": {"type": "Crew"}, "Skills": {
+        "GmTurn": {"skillType": 2, "modifiers": {"GMRotationSpeed": {"Cruiser": 1.2, "Battleship": 1.15}}},
+        "TriggerSpeedAccuracy": {"skillType": 3, "modifiers": {},
+                                 "LogicTrigger": {"modifiers": {"GMIdealRadius": 0.9}}},
+    }},
+    "PCY_Spotter": {"id": 40, "typeinfo": {"type": "Ability"},
+                    "V1": {"consumableType": "scout", "workTime": 100,
+                           "logic": {"artilleryDistCoeff": 1.2, "modifiers": {"GMIdealRadius": 0.9}}}},
+    "PCY_Booster": {"id": 41, "typeinfo": {"type": "Ability"},
+                    "V1": {"consumableType": "artilleryBoosters", "workTime": 15, "logic": {"boostCoeff": 0.5}}},
+}
+
+
+def loadout(**kw):
+    lo = rg.Loadout(1, upgrades=[10, 11, 12, 13, 0], exteriors=[20], consumables=[40, 41], crew=30,
+                    skills=[[], [], [2, 3], [], [], []])
+    for k, v in kw.items():
+        setattr(lo, k, v)
+    return lo
+
+
+def collect(fits, uses=()):
+    out = []
+    n = infl.rows(rg.Table(TABLE), fits, lambda e: "Cruiser", uses, {e: 5.0 for e in fits}, 2.0,
+                  lambda t, e, **kw: out.append({"time": t, "entity": e, **kw}))
+    assert n == len(out)
+    return out
+
+
+def test_fitted_items_become_rows_with_the_games_sizes():
+    rows = collect({7: loadout()})
+    by = {(r["inflId"], r["inflWhat"]): r for r in rows}
+    aim = by[("PCM_Aim", "spread")]
+    assert aim["inflFactor"] == 0.93 and aim["inflEffect"] == 1 and aim["inflOn"] == "own"
+    assert aim["inflFrom"] == 2.0 and "inflTo" not in aim and aim["time"] == 5.0
+    assert aim["inflKind"] == "upgrade" and aim["inflSizeSource"] == "game-files"
+
+
+def test_concealment_upgrade_widens_the_spread_of_shells_fired_at_the_ship():
+    r = next(r for r in collect({7: loadout()}) if r["inflId"] == "PCM_Hide")
+    assert (r["inflWhat"], r["inflOn"], r["inflFactor"], r["inflEffect"]) == ("spread", "incoming", 1.05, 1)
+
+
+def test_one_item_that_helps_and_hinders_gives_a_row_each():
+    rows = [r for r in collect({7: loadout()}) if r["inflId"] == "PCM_Mixed"]
+    got = {r["inflWhat"]: r["inflEffect"] for r in rows}
+    assert got == {"reload": 1, "traverse": -1}
+
+
+def test_nothing_changed_and_non_shooting_modifiers_are_left_out():
+    ids = {r["inflId"] for r in collect({7: loadout()})}
+    assert "PCM_Nothing" not in ids and "PCEF_Flag" not in ids
+
+
+def test_skills_by_class_and_never_the_triggered_part():
+    rows = [r for r in collect({7: loadout()}) if r["inflKind"] == "skill"]
+    assert [(r["inflId"], r["inflFactor"]) for r in rows] == [("skill:GmTurn", 1.2)]
+
+
+def test_consumables_only_while_they_work():
+    rows = [r for r in collect({7: loadout()}, [(100.0, 7, "scout", 200.0), (300.0, 7, "artilleryBoosters", 315.0),
+                                                (310.0, 7, "#9", 320.0)]) if r["inflKind"] == "consumable"]
+    got = {(r["inflId"], r["inflWhat"]): (r["inflFrom"], r["inflTo"], r["inflFactor"]) for r in rows}
+    assert got == {("consumable:scout", "range"): (100.0, 200.0, 1.2),
+                   ("consumable:scout", "spread"): (100.0, 200.0, 0.9),
+                   ("consumable:artilleryBoosters", "reload"): (300.0, 315.0, 0.5)}
+
+
+def test_a_ship_without_a_fitting_in_the_replay_gets_no_rows():
+    assert collect({7: None}) == []

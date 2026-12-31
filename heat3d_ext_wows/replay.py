@@ -63,6 +63,8 @@ from . import battle as bt
 from . import bigworld as bw
 from . import events as ev
 from . import ranges as rg
+from . import heat3d_influence as hinfl
+from . import influence as infl
 from . import units as un
 from . import kept
 from . import named as nm
@@ -155,6 +157,11 @@ NEAR_COLUMNS = {
 }  # fmt: skip
 COLUMNS.update(NEAR_COLUMNS)
 HINTS["columns"]["extra"] += list(NEAR_COLUMNS)
+
+#: What helped or hindered a ship's main battery (`influence`, docs/aim.md): the shape every converter shares.
+INFLUENCE_COLUMNS = {k: {"f": "f", "i": "i", "s": "s"}[v] for k, v in hinfl.COLUMNS.items()}
+COLUMNS.update(INFLUENCE_COLUMNS)
+HINTS["columns"]["extra"] += list(INFLUENCE_COLUMNS)
 
 #: The side of the map each row's team plays (docs/table.md): 1 or 2 by the spawn rule (`mapside`), 0 for none.
 #: `team` is the recording player's view (ally, enemy); `mapSide` is the map's, the same in every battle.
@@ -696,6 +703,16 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
                                                                      for r in v.values()),
                                   "values": sum(len(v) for v in ranges_of.values()), "consumableUses": len(uses),
                                   "rangeChanges": len(changes)}
+        if params is not None and params.table:
+            # What helped or hindered each ship's main battery (`influence`, docs/aim.md).
+            def class_of_ship(e: int) -> str:
+                lo = fits.get(e)
+                entry = table.get(lo.ship) if lo is not None else None
+                return str(((entry or {}).get("typeinfo") or {}).get("species") or "")
+
+            n_infl = infl.rows(table, fits, class_of_ship, uses, first, float(start) if start is not None else 0.0,
+                               lambda t, e, **kw: add(infl.EVENT, t, e, where(e, t), **kw))
+            events_found["influences"] = n_infl
         links = Counter(k.get("matchedBy") for parts in kinds for k in parts)
         on_ship = [i for i in impacts if i.ship is not None]
         events_found["damageLinks"] = {
@@ -878,6 +895,9 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
     m.messages, completeness = led.build(f"{slug(match_id)}.{sc.WHAT}.parquet")
     m.summary.setdefault("selfCheck", {}).update(completeness=completeness, **check)
     m.summary["selfCheck"]["mapSide"] = map_side(m.rows)
+    if any(ev_ == infl.EVENT for ev_ in m.rows["event"]):
+        m.summary["selfCheck"]["influences"] = hinfl.check(
+            ({"event": ev_, "inflId": i} for ev_, i in zip(m.rows["event"], m.rows["inflId"])), infl.NOT_RECORDED)
     if aim is not None:
         m.summary["selfCheck"]["aim"] = {"nearAccuracy": nmiss.NEAR_ACCURACY_M, "nearMetres": nmiss.NEAR_M,
                                          "farMetres": nmiss.FAR_M, "nearMiss": dict(sorted(near_tally.items()))}

@@ -6,7 +6,7 @@ nav_order: 91
 # Column list
 
 This page is generated from the code by `tools/gen_docs_reference.py`; do not edit it by hand.
-What each column means is on [The table](table.md). The table has **151 columns**:
+What each column means is on [The table](table.md). The table has **168 columns**:
 
 | # | Column | Type |
 |---|---|---|
@@ -150,14 +150,31 @@ What each column means is on [The table](table.md). The table has **151 columns*
 | 138 | `fromX` | decimal |
 | 139 | `fromY` | decimal |
 | 140 | `fromZ` | decimal |
-| 141 | `mapSide` | whole number |
-| 142 | `mapSideFrom` | text |
-| 143 | `won` | whole number |
-| 144 | `matchWon` | whole number |
-| 145 | `round` | whole number |
-| 146 | `roundEndReason` | text |
-| 147 | `placed` | text |
-| 148 | `rudder` | decimal |
-| 149 | `throttle` | whole number |
-| 150 | `detected` | whole number |
-| 151 | `smokeId` | whole number |
+| 141 | `inflId` | text |
+| 142 | `inflName` | text |
+| 143 | `inflKind` | text |
+| 144 | `inflEffect` | whole number |
+| 145 | `inflWhat` | text |
+| 146 | `inflFactor` | decimal |
+| 147 | `inflAdd` | decimal |
+| 148 | `inflUnit` | text |
+| 149 | `inflFrom` | decimal |
+| 150 | `inflTo` | decimal |
+| 151 | `inflLevel` | decimal |
+| 152 | `inflColumn` | text |
+| 153 | `inflBy` | text |
+| 154 | `inflBySlot` | text |
+| 155 | `inflOn` | text |
+| 156 | `inflSource` | text |
+| 157 | `inflSizeSource` | text |
+| 158 | `mapSide` | whole number |
+| 159 | `mapSideFrom` | text |
+| 160 | `won` | whole number |
+| 161 | `matchWon` | whole number |
+| 162 | `round` | whole number |
+| 163 | `roundEndReason` | text |
+| 164 | `placed` | text |
+| 165 | `rudder` | decimal |
+| 166 | `throttle` | whole number |
+| 167 | `detected` | whole number |
+| 168 | `smokeId` | whole number |

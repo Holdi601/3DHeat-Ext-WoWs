@@ -155,6 +155,30 @@ claim no gap finer than **14 m** (`selfCheck.aim.nearAccuracy`). For 1,387 shell
 an enemy's box with no hit recorded: the box is a box, and hulls taper. These give no row (counted in
 `selfCheck.aim.nearMiss.through`).
 
+## What helped or hindered the guns
+
+`influence` rows say what changed a ship's main battery, and by how much in the game's own numbers. They use the
+columns every 3DHeat converter shares (`inflId`, `inflName`, `inflKind`, `inflEffect`, `inflWhat`, `inflFactor`,
+`inflFrom`, `inflTo`, `inflOn`, `inflSource`, `inflSizeSource`), on the ship's row:
+
+- **Upgrades and signals mounted** and the **commander's skills learnt** for the ship's class. The replay has them in
+  the ship's state when it first comes into view (`shipConfig`, `crewModifiersCompactParams`). They run from the
+  battle's start, with no end (`inflTo` empty). The row stands where the ship was first seen.
+- **Consumables while they work** (`onConsumableUsed`, cut short by `onConsumableInterrupted`): the spotter plane's
+  longer range (and smaller spread where the game gives it), the main battery reload booster.
+- **What a ship does to the shells fired at it** (`inflOn` `incoming`). Concealment System Modification 1 makes them
+  spread 5 % wider (`shootShift` 1.05).
+- **What changes:** `spread` (the dispersion), `reload`, `range`, `traverse`, `ammoSwitch` (the reload after a change
+  of shell). `inflFactor` is the game's multiplier: 0.93 means 7 % smaller. `inflEffect` is 1 where it helps the
+  ship, -1 where it hinders it (an upgrade can do both: one row each).
+- **The sizes** come from the game's parameter table in your install (`inflSizeSource` `game-files`). Without the
+  install there are no rows.
+
+**Not written** (`selfCheck.influences.notRecorded`): a skill's part that works only once it triggers (when it
+triggered is not read yet), combat instructions, map buffs, and damaged turrets. A ship that was never seen up close
+has no fitting in the replay and gets no rows. A modifier of 1, and modifiers that do not touch the main battery
+(fire chance, detection, secondaries), give no row.
+
 ---
 
 Part of [3DHeat](https://github.com/Holdi601/3DHeat) ([documentation](https://holdi601.github.io/3DHeat/)). Source: [3DHeat-Ext-WoWs](https://github.com/Holdi601/3DHeat-Ext-WoWs).

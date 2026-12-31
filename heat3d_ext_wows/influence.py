@@ -1,0 +1,150 @@
+"""
+What helped or hindered a ship's main battery, as `influence` rows (the shape every 3DHeat converter shares, see
+`heat3d_influence`): the upgrades mounted, the signals flown, the commander's skills learnt for the ship's class, the
+consumables while they work - and what a ship does to the shells fired at it (Concealment System Modification 1 makes
+them spread 5 % wider: `shootShift`).
+
+Where each part comes from:
+
+- **What a ship carries** is in the replay (`ranges.Loadout`: `shipConfig` and `crewModifiersCompactParams` of the
+  ship's entity-create packet). A ship never seen up close has none: it gets no rows, never a guess.
+- **When a consumable works**: `ranges.consumable_uses` (`onConsumableUsed`, cut short by `onConsumableInterrupted`).
+- **The sizes** are the game's own, from its parameter table: each item's `modifiers` (per ship class where the table
+  gives one per class), a consumable's `logic` (`modifiers`, `artilleryDistCoeff`, `boostCoeff`, `reloadBoostCoeff`).
+
+Only modifiers of the main battery's shooting become rows (`MODIFIERS`); a modifier of 1 changes nothing and is left
+out. A skill's part that works only once it triggers (`LogicTrigger`) is not written: when it triggered is not read
+yet, and a whole-battle row would claim more than the replay says (`NOT_RECORDED`).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Iterable
+
+from . import heat3d_influence as hi
+from . import ranges as rg
+
+EVENT = hi.EVENT
+
+#: Parameter-table modifier -> (what it changes, whose shells: own or incoming, whether more is better).
+MODIFIERS: dict[str, tuple[str, str, bool]] = {
+    "GMIdealRadius": ("spread", "own", False),
+    "GMShotDelay": ("reload", "own", False),
+    "GMMaxDist": ("range", "own", True),
+    "GMRotationSpeed": ("traverse", "own", True),
+    "switchAmmoReloadCoef": ("ammoSwitch", "own", False),
+    "shootShift": ("spread", "incoming", True),
+}
+#: A consumable's `logic` fields that change the main battery, by consumable kind ("" any kind).
+LOGIC: dict[tuple[str, str], str] = {
+    ("", "artilleryDistCoeff"): "GMMaxDist",
+    ("artilleryBoosters", "boostCoeff"): "GMShotDelay",
+    ("weaponReloadBooster", "reloadBoostCoeff"): "GMShotDelay",
+}
+#: What World of Warships has that this converter does not write (yet): `selfCheck.influences.notRecorded`.
+NOT_RECORDED = ("triggered-skill", "combat-instruction", "map-buff", "turret-damaged")
+
+
+def _factor(v: Any, cls: str) -> float | None:
+    if isinstance(v, dict):
+        v = v.get(cls)
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    v = float(v)
+    return None if v == 1.0 else v
+
+
+def changes(mods: dict[str, Any] | None, cls: str) -> list[tuple[str, str, float, int]]:
+    """(modifier, own/incoming, factor, effect) for each main-battery modifier in `mods` that changes something."""
+    out = []
+    for key, v in (mods or {}).items():
+        if key not in MODIFIERS:
+            continue
+        f = _factor(v, cls)
+        if f is None:
+            continue
+        what, on, more_better = MODIFIERS[key]
+        out.append((key, on, f, hi.HELPS if (f > 1.0) == more_better else hi.HINDERS))
+    return out
+
+
+def _kind_of(entry: dict[str, Any]) -> str:
+    t = str((entry.get("typeinfo") or {}).get("type") or "")
+    if t == "Modernization":
+        return "upgrade"
+    if t == "Exterior":
+        species = str((entry.get("typeinfo") or {}).get("species") or "")
+        return "signal" if species == "Flags" else "equipment"
+    return "equipment"
+
+
+def fitted(table: rg.Table, lo: rg.Loadout, cls: str) -> list[tuple[str, str, str, list[tuple[str, str, float, int]]]]:
+    """(id, name, kind, changes) for every upgrade, signal and learnt skill of a fitted ship that changes its shooting."""
+    out = []
+    for ident in list(lo.upgrades) + list(lo.exteriors):
+        e = table.get(ident)
+        if not e:
+            continue
+        ch = changes(e.get("modifiers"), cls)
+        if ch:
+            name = table.name(ident)
+            out.append((name, name, _kind_of(e), ch))
+    crew = table.get(lo.crew) or {}
+    skills = {int(s.get("skillType", -1)): (n, s) for n, s in (crew.get("Skills") or {}).items() if isinstance(s, dict)}
+    learnt = lo.skills[rg.CLASSES.index(cls)] if cls in rg.CLASSES and rg.CLASSES.index(cls) < len(lo.skills) else []
+    for st in learnt:
+        if st not in skills:
+            continue
+        n, s = skills[st]
+        ch = changes(s.get("modifiers"), cls)
+        if n.endswith("GmRangeAaDamageBubbles") or st == rg.SMALL_GUN_SKILL:
+            ch = []  # its range part counts only for small guns, which the table does not say: left out
+        if ch:
+            out.append((f"skill:{n}", n, "skill", ch))
+    return out
+
+
+def consumable(table: rg.Table, lo: rg.Loadout, kind: str, cls: str) -> list[tuple[str, str, float, int]]:
+    """What a consumable of `kind` changes while it works on this ship."""
+    for ctype, p in table.consumables(lo):
+        if ctype != kind:
+            continue
+        logic = p.get("logic") or {}
+        mods: dict[str, Any] = dict(logic.get("modifiers") or {})
+        for (k, field), target in LOGIC.items():
+            if (not k or k == kind) and field in logic and target not in mods:
+                if kind == "weaponReloadBooster" and "artillery" not in (logic.get("weaponTypes") or ()):
+                    continue
+                mods[target] = logic[field]
+        return changes(mods, cls)
+    return []
+
+
+def rows(table: rg.Table, fits: dict[int, rg.Loadout | None], cls_of: Callable[[int], str],
+         uses: Iterable[tuple[float, int, str, float]], first: dict[int, float], start: float,
+         add: Callable[..., None]) -> int:
+    """
+    Writes the influence rows through `add(time, entity, **columns)`: fitted items once per ship, at the moment it was
+    first seen, from the battle's start with no end; consumables while they work. Returns how many.
+    """
+    n = 0
+    for e, lo in fits.items():
+        if lo is None or e not in first:
+            continue
+        cls = cls_of(e)
+        for ident, name, kind, ch in fitted(table, lo, cls):
+            for key, on, f, effect in ch:
+                what = hi.Influence(ident, name, kind, effect, MODIFIERS[key][0], factor=round(f, 4),
+                                    size_source="game-files", on=on)
+                add(first[e], e, **hi.row(what, hi.Span(start, None)))
+                n += 1
+    for t, e, kind, until in uses:
+        lo = fits.get(e)
+        if lo is None or kind.startswith("#"):
+            continue
+        for key, on, f, effect in consumable(table, lo, kind, cls_of(e)):
+            what = hi.Influence(f"consumable:{kind}", kind, "consumable", effect, MODIFIERS[key][0], factor=round(f, 4),
+                                size_source="game-files", on=on)
+            add(t, e, **hi.row(what, hi.Span(t, until)))
+            n += 1
+    return n

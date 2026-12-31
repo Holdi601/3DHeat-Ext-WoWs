@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.16.0
+
+- **See what made your guns better or worse.** Upgrades, signals, commander skills and consumables that change the
+  spread, reload, range or turret speed, with the game's own numbers. Also how a ship makes the shells fired at it
+  spread wider. Needs your game install while converting; convert older matches again to get it.
+
+### Details
+
+- `influence` rows (the shape every 3DHeat converter shares): fitted items from the ship's state, consumables while
+  they work, `shootShift` as `inflOn` `incoming`; sizes from GameParams; `selfCheck.influences`. Triggered skill
+  parts, combat instructions, map buffs and turret damage are listed as not recorded.
+
 ## 0.15.0
 
 - **See your aim and your luck for every salvo.** Where you aimed, how the shells spread, whether the lead was
