@@ -159,9 +159,6 @@ COLUMNS.update(NEAR_COLUMNS)
 HINTS["columns"]["extra"] += list(NEAR_COLUMNS)
 
 #: What helped or hindered a ship's main battery (`influence`, docs/aim.md): the shape every converter shares.
-INFLUENCE_COLUMNS = {k: {"f": "f", "i": "i", "s": "s"}[v] for k, v in hinfl.COLUMNS.items()}
-COLUMNS.update(INFLUENCE_COLUMNS)
-HINTS["columns"]["extra"] += list(INFLUENCE_COLUMNS)
 
 #: The side of the map each row's team plays (docs/table.md): 1 or 2 by the spawn rule (`mapside`), 0 for none.
 #: `team` is the recording player's view (ally, enemy); `mapSide` is the map's, the same in every battle.
@@ -199,6 +196,8 @@ class Match:
     messages: Any = None
     #: The sidecar `<match>.objectives.parquet`: the capture zones over time (Arrow); None without any.
     objectives: Any = None
+    #: The sidecar `<match>.influences.parquet`: what helped or hindered each ship's guns (Arrow); None without any.
+    influences: Any = None
 
     def add(self, **row: Any) -> None:
         for c in COLUMNS:
@@ -327,6 +326,7 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
         if arena > 0:
             match_id = str(arena)
     m = Match(name=match_id, map=map_id)
+    influences: list[dict[str, Any]] = []  # the side file `<match>.influences.parquet`
 
     def who(entity: int) -> dict[str, Any]:
         n = by_entity.get(entity, {}).get("name")
@@ -710,9 +710,15 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
                 entry = table.get(lo.ship) if lo is not None else None
                 return str(((entry or {}).get("typeinfo") or {}).get("species") or "")
 
-            n_infl = infl.rows(table, fits, class_of_ship, uses, first, float(start) if start is not None else 0.0,
-                               lambda t, e, **kw: add(infl.EVENT, t, e, where(e, t), **kw))
-            events_found["influences"] = n_infl
+            # In the side file `<match>.influences.parquet`, never in the table: they are no events to count or heat.
+            def keep(t: float, e: int, **kw: Any) -> None:
+                w = who(e) if e in by_entity else {"player": "", "team": "", "vehicle": "", "entity": e}
+                influences.append({"match": match_id, "map": map_id, "time": t, "battleTime": _bt(t, start),
+                                   "event": infl.EVENT, "entity": e, "player": w["player"], "team": w["team"],
+                                   "vehicle": w["vehicle"], **kw})
+
+            events_found["influences"] = infl.rows(table, fits, class_of_ship, uses, first,
+                                                   float(start) if start is not None else 0.0, keep)
         links = Counter(k.get("matchedBy") for parts in kinds for k in parts)
         on_ship = [i for i in impacts if i.ship is not None]
         events_found["damageLinks"] = {
@@ -895,9 +901,11 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
     m.messages, completeness = led.build(f"{slug(match_id)}.{sc.WHAT}.parquet")
     m.summary.setdefault("selfCheck", {}).update(completeness=completeness, **check)
     m.summary["selfCheck"]["mapSide"] = map_side(m.rows)
-    if any(ev_ == infl.EVENT for ev_ in m.rows["event"]):
-        m.summary["selfCheck"]["influences"] = hinfl.check(
-            ({"event": ev_, "inflId": i} for ev_, i in zip(m.rows["event"], m.rows["inflId"])), infl.NOT_RECORDED)
+    if influences:
+        m.influences = infl.table_of(influences)
+        m.summary["selfCheck"]["influences"] = {
+            **hinfl.check(influences, infl.NOT_RECORDED), "sidecar": f"{slug(match_id)}.influences.parquet",
+            "count": len(influences), "format": infl.FORMAT.decode()}
     if aim is not None:
         m.summary["selfCheck"]["aim"] = {"nearAccuracy": nmiss.NEAR_ACCURACY_M, "nearMetres": nmiss.NEAR_M,
                                          "farMetres": nmiss.FAR_M, "nearMiss": dict(sorted(near_tally.items()))}

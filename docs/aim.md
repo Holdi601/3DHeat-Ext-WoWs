@@ -157,13 +157,18 @@ an enemy's box with no hit recorded: the box is a box, and hulls taper. These gi
 
 ## What helped or hindered the guns
 
-`influence` rows say what changed a ship's main battery, and by how much in the game's own numbers. They use the
-columns every 3DHeat converter shares (`inflId`, `inflName`, `inflKind`, `inflEffect`, `inflWhat`, `inflFactor`,
-`inflFrom`, `inflTo`, `inflOn`, `inflSource`, `inflSizeSource`), on the ship's row:
+The side file `<match>.influences.parquet` (in the match's `.3dheat`, role `influences`) says what changed a ship's
+main battery, and by how much in the game's own numbers. It is never part of the main table, so it adds nothing to the
+heat, the event lists or the row counts. Each row has the main table's `time`, `battleTime`, `entity`, `player`,
+`team` and `vehicle`, and the columns every 3DHeat converter shares (`inflId`, `inflName`, `inflKind`, `inflEffect`,
+`inflWhat`, `inflFactor`, `inflFrom`, `inflTo`, `inflOn`, `inflSource`, `inflSizeSource`). The row format's version
+is in the file's metadata (`heat3d.influences.version`, now 4), and `selfCheck.influences` in the match document
+names the file and counts its rows. A match converted before has no side file: the viewer says "not recorded for
+this match".
 
 - **Upgrades and signals mounted** and the **commander's skills learnt** for the ship's class. The replay has them in
   the ship's state when it first comes into view (`shipConfig`, `crewModifiersCompactParams`). They run from the
-  battle's start, with no end (`inflTo` empty). The row stands where the ship was first seen.
+  battle's start, with no end (`inflTo` empty). The row's time is when the ship was first seen.
 - **Consumables while they work** (`onConsumableUsed`, cut short by `onConsumableInterrupted`): the spotter plane's
   longer range (and smaller spread where the game gives it), the main battery reload booster.
 - **What a ship does to the shells fired at it** (`inflOn` `incoming`). Concealment System Modification 1 makes them

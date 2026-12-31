@@ -148,3 +148,24 @@ def rows(table: rg.Table, fits: dict[int, rg.Loadout | None], cls_of: Callable[[
             add(t, e, **hi.row(what, hi.Span(t, until)))
             n += 1
     return n
+
+
+#: The parquet key the row format's version is written under, and the version (influence-rows draft 4).
+FORMAT_KEY = b"heat3d.influences.version"
+FORMAT = b"4"
+#: The side file's key columns, as the main table has them: the same time base and unit keys.
+KEYS = {"match": "s", "map": "s", "time": "d", "battleTime": "f", "event": "s", "entity": "l", "player": "s",
+        "team": "s", "vehicle": "s"}
+
+
+def table_of(rows: list[dict[str, Any]]) -> Any:
+    """
+    The side file `<match>.influences.parquet` (role `influences` in the match's .3dheat): one row per influence, never
+    rows of the main table, so they count in no heat, event list or row count of the viewer.
+    """
+    import pyarrow as pa
+
+    kinds = {"s": pa.string(), "d": pa.float64(), "f": pa.float64(), "i": pa.int32(), "l": pa.int64()}
+    cols = {**KEYS, **{k: ("d" if v == "f" else v) for k, v in hi.COLUMNS.items()}}
+    t = pa.table({k: pa.array([r.get(k) for r in rows], kinds[v]) for k, v in cols.items()})
+    return t.replace_schema_metadata({FORMAT_KEY: FORMAT})

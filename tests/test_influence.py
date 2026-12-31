@@ -83,3 +83,21 @@ def test_consumables_only_while_they_work():
 
 def test_a_ship_without_a_fitting_in_the_replay_gets_no_rows():
     assert collect({7: None}) == []
+
+
+def test_the_rows_go_into_their_own_side_file_with_the_format_version():
+    rows = [{"match": "m", "map": "x", "time": t, "battleTime": t, "event": infl.EVENT, "player": "P", "team": "ally",
+             "vehicle": "v", **r} for r in collect({7: loadout()}) for t in [r.pop("time")]]
+    t = infl.table_of(rows)
+    assert t.num_rows == len(rows) > 0
+    assert t.schema.metadata[infl.FORMAT_KEY] == infl.FORMAT == b"4"
+    # The same keys as the main table, and every influence column.
+    assert {"time", "entity", "player", "inflId", "inflFactor", "inflFrom", "inflTo"} <= set(t.column_names)
+    assert t.column("entity").to_pylist()[0] == 7
+    assert str(t.schema.field("time").type) == "double"
+
+
+def test_the_main_table_has_no_influence_columns():
+    from heat3d_ext_wows import replay
+
+    assert not any(c.startswith("infl") for c in replay.COLUMNS)

@@ -267,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
                 write_sidecar(args.out, m.map, m.name, WHAT, m.messages)
             if m.objectives is not None:
                 write_sidecar(args.out, m.map, m.name, "objectives", m.objectives)
+            if m.influences is not None:
+                write_sidecar(args.out, m.map, m.name, "influences", m.influences)
             data = settle(data, args.out, "wows", meta={"tiers": _tiers(m.summary["players"], ships)})[0]
             have |= ids("wows", data.name)
             s = m.summary

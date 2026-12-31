@@ -8,8 +8,9 @@
 
 ### Details
 
-- `influence` rows (the shape every 3DHeat converter shares): fitted items from the ship's state, consumables while
-  they work, `shootShift` as `inflOn` `incoming`; sizes from GameParams; `selfCheck.influences`. Triggered skill
+- Influence rows in their own side file `<match>.influences.parquet` (role `influences`, row format 4 in the file's
+  metadata), never in the main table: fitted items from the ship's state, consumables while they work, `shootShift`
+  as `inflOn` `incoming`; sizes from GameParams; `selfCheck.influences` names the file. Triggered skill
   parts, combat instructions, map buffs and turret damage are listed as not recorded.
 
 ## 0.15.0
