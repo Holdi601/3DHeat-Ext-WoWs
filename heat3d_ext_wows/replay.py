@@ -327,6 +327,7 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
             match_id = str(arena)
     m = Match(name=match_id, map=map_id)
     influences: list[dict[str, Any]] = []  # the side file `<match>.influences.parquet`
+    influences_read = False  # read with the game's parameters: the side file is written, empty too
 
     def who(entity: int) -> dict[str, Any]:
         n = by_entity.get(entity, {}).get("name")
@@ -719,6 +720,7 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
 
             from . import buffs as bf
 
+            influences_read = True
             had = bf.read(rep.stream, idx, defs, creates, [c for c in calls if c.type == 7])
             events_found["influences"] = infl.rows(table, fits, class_of_ship, uses, first,
                                                    float(start) if start is not None else 0.0, keep, had)
@@ -914,7 +916,9 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
     m.messages, completeness = led.build(f"{slug(match_id)}.{sc.WHAT}.parquet")
     m.summary.setdefault("selfCheck", {}).update(completeness=completeness, **check)
     m.summary["selfCheck"]["mapSide"] = map_side(m.rows)
-    if influences:
+    # Written also when empty, where they were read: the file says nothing helped or hindered (3DHeat then says
+    # "nothing affected this shot", not "this game's recordings hold nothing"). Without the game's parameters none.
+    if influences or influences_read:
         m.influences = infl.table_of(influences)
         m.summary["selfCheck"]["influences"] = {
             **hinfl.check(influences, infl.NOT_RECORDED), "sidecar": f"{slug(match_id)}.influences.parquet",

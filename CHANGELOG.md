@@ -29,6 +29,9 @@
   its `impact` row.
 - A volley whose target sank to someone else's fire more than a second before the shells came down, none hitting,
   says so (`reason` `sunk`, no luck judged); a ship sunk before the guns fired is no volley's target.
+- The influences side file is written also when none was on (no rows), where the game's parameters were read: it
+  says the battle was read for them, so 3DHeat says nothing affected a shot rather than that the game's recordings
+  hold none.
 - The tests build map levels with a small ground picture: the full 8192 pixels took over 3 GB per test.
 
 ## 0.15.0

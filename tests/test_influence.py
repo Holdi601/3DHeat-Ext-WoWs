@@ -1,5 +1,6 @@
 """Influence rows: a synthetic parameter table and loadout, no replay or install needed."""
 
+from heat3d_ext_wows import heat3d_influence as hinfl
 from heat3d_ext_wows import influence as infl
 from heat3d_ext_wows import ranges as rg
 
@@ -162,3 +163,10 @@ def test_trigger_numbers_are_read_from_the_pickles_of_create_packets_and_updates
     update = bw.Call(7, 20.0, 7, 52, bytes([len(pickle.dumps(0, protocol=2))]) + pickle.dumps(0, protocol=2))
     got = infl.trigger_values([(5.0, 7, {"triggeredSkillsData": blob})], [update], 52, ed.Type("user", of=ed.Type("bytes")))
     assert got == {7: [(5.0, 1), (20.0, 0)]}
+
+
+def test_an_empty_side_file_keeps_its_format():
+    # Written where the influences were read and none was on: 3DHeat says "nothing affected this shot".
+    t = infl.table_of([])
+    assert t.num_rows == 0 and t.schema.metadata[infl.FORMAT_KEY] == infl.FORMAT
+    assert hinfl.check([], infl.NOT_RECORDED)["notRecorded"]
