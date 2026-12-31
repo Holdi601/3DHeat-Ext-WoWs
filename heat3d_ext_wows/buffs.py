@@ -196,8 +196,13 @@ def read(stream: bytes, idx: Any, defs: Any, creates: list[tuple[float, int, dic
 
 
 def modifiers(entry: dict[str, Any] | None, level: int) -> dict[str, Any] | None:
-    """A buff entry's modifiers at `level` (`level` for the first, `level_<n>` after it); None where the entry has none."""
+    """
+    A buff entry's modifiers at `level` (`level_<n>`; `level` is the entry's base, level 0), or its one `modifier` where
+    it has no levels; None where the entry has none.
+    """
     if not entry:
         return None
     m = entry.get("level" if level <= 0 else f"level_{level}")
+    if m is None and not any(str(k).startswith("level") for k in entry):
+        m = entry.get("modifier")
     return m if isinstance(m, dict) else None

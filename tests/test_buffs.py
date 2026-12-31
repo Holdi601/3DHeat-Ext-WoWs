@@ -82,6 +82,11 @@ def test_the_modifiers_of_a_buff_are_those_of_its_level():
     assert bf.modifiers(entry, 0) == {"GMIdealRadius": 0.9}
     assert bf.modifiers(entry, 1) == {"GMIdealRadius": 0.8}
     assert bf.modifiers(entry, 2) is None and bf.modifiers(None, 0) is None
+    assert bf.modifiers({"modifier": {"GMShotDelay": 0.9}}, 1) == {"GMShotDelay": 0.9}
+
+
+def test_a_buff_that_speeds_every_weapon_counts_for_the_main_battery_reload():
+    assert infl.changes({"allWeaponsReloadFactor": 0.8}, "Cruiser") == [("allWeaponsReloadFactor", "own", 0.8, 1)]
 
 
 def test_a_buff_that_changes_the_main_battery_becomes_an_influence_row_while_the_ship_had_it():

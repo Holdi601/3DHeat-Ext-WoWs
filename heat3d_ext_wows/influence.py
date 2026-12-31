@@ -32,6 +32,7 @@ EVENT = hi.EVENT
 MODIFIERS: dict[str, tuple[str, str, bool]] = {
     "GMIdealRadius": ("spread", "own", False),
     "GMShotDelay": ("reload", "own", False),
+    "allWeaponsReloadFactor": ("reload", "own", False),  # a buff's: every weapon, the main battery too
     "GMMaxDist": ("range", "own", True),
     "GMRotationSpeed": ("traverse", "own", True),
     "switchAmmoReloadCoef": ("ammoSwitch", "own", False),
