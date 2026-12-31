@@ -37,6 +37,8 @@ CLOSE = 100.0
 VOLLEY_SECONDS = 2.0
 #: Hit types of a shell that ended off any ship (water, land, a torpedo's run out; `events.OFF_SHIP`).
 OFF_SHIP = frozenset({0, 8, 32, 34, 64, 72})
+#: A shell that ended off any ship before this share of the aim's range was stopped on its way (an island, mostly).
+STOPPED_SHARE = 0.8
 #: World units beyond a ship's half-length within which a shell's end on an unnamed ship is that ship's.
 REACH = 2.0
 #: Monte Carlo draws per volley for the expected hits and the grouping.
@@ -330,8 +332,9 @@ class ShellIn:
     to: tuple[float, float, float]
     speed: float
     pitch: float
-    #: (shooter, salvo, time, index in the salvo): the shell's row.
-    key: tuple[int, int, float, int] | None = None
+    #: (place of its salvo in the list given to `volleys`, index in the salvo): the shell's row. The game may send
+    #: two shoot calls with one salvo number at one time, so number and time alone do not name a shell.
+    key: tuple[int, int] | None = None
 
 
 @dataclass
@@ -352,11 +355,11 @@ def volleys(salvoes: Sequence[Any], weapon_of: Callable[[int, int], str | None])
     """
     out: list[Volley] = []
     open_: dict[tuple[int, int], Volley] = {}
-    for sv in sorted(salvoes, key=lambda s: s.time):
+    for j, sv in sorted(enumerate(salvoes), key=lambda p: p[1].time):
         if sv.kind != "shell" or weapon_of(sv.owner, sv.params) != "main_gun":
             continue
         ins = [ShellIn(sv.time, sv.salvo, sh.shot_id, sh.pos, sh.to, sh.speed, math.asin(max(-1.0, min(1.0, sh.dir[1]))),
-                       (sv.owner, sv.salvo, sv.time, k))
+                       (j, k))
                for k, sh in enumerate(sv.items) if sh.to is not None]
         if not ins:
             continue
@@ -477,14 +480,17 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
             if d < best_d:
                 best_d, best_e = d, k
         struck.append(best_e if best_d <= REACH else None)
-    times = sorted(e[0] for e in ends if e is not None)
+    # Shells stopped on their way (an island) did not fly the range: their ends say nothing of the flight time.
+    stopped = [e is not None and e[1] in OFF_SHIP and len(e) >= 4 and e[3] is not None
+               and plane.split(e[3][0], e[3][2])[0] < STOPPED_SHARE * R for e in ends]
+    times = sorted(e[0] for e, st_ in zip(ends, stopped) if e is not None and not st_)
     arrive = times[len(times) // 2] if times else None
     row: dict[str, Any] = dict(
         x=ax, y=0.0, z=az, dirX=plane.f[0], dirY=0.0, dirZ=plane.f[1], shells=n, aimDistance=R * UNIT_METRES,
         dispH=disp.h(R), dispV=disp.v(R), sigma=disp.sigma, fall=ang, unitMetres=UNIT_METRES,
         ellipseSide=H, ellipseAlong=V / max(tan_fall, 0.02), aimSideError=0.31 * disp.h(R) / math.sqrt(n),
         closeRange=1 if R < CLOSE else 0, seconds=(arrive - v.time) if arrive is not None else flight,
-        shellSide=hn, shellUp=vn, endsSeen=sum(1 for e in ends if e is not None))
+        shellSide=hn, shellUp=vn, endsSeen=sum(1 for e in ends if e is not None), stopped=sum(stopped))
     shooter = ships.get(v.owner)
     hit_ships = [k for k in struck if k is not None]
     # Which ship it was meant for: the one the shells hit most, else the enemy nearest the aim on the water
@@ -562,6 +568,10 @@ def analyse(v: Volley, disp: Disp, shell: dict | None, ships: dict[int, Ship],
     hits = len(mine)
     rho = luck_rho(R * UNIT_METRES)
     below, at = luck_of(hits, n, p_aim_true, rho)
+    # Most shells stopped on the way and none hit: cover took the volley (`reason` "cover"), not the aim or luck.
+    covered = hits == 0 and sum(stopped) * 2 >= n
     row.update(hits=hits, luckP=below + at / 2, luckBelow=below, luckAt=at, luckRho=rho,
-               luckJudged=1 if R * UNIT_METRES >= LUCK_FROM else 0, hitShots=mine)
+               luckJudged=1 if R * UNIT_METRES >= LUCK_FROM and not covered else 0, hitShots=mine)
+    if covered:
+        row["reason"] = "cover"
     return row

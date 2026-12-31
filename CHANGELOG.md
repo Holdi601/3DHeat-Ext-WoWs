@@ -20,6 +20,13 @@
   nested property updates, packet type 35) that change the main battery: `inflKind` `buff`, from the packet that
   added it to the one that took it away, sizes from the buff's entry at its level. `events.buffs` counts every buff
   read, also those that change no gun.
+- A volley mostly stopped by an island before its range, none hitting, says so (`reason` `cover`, `stopped`), with
+  the flight time from the shells that flew on and no luck judged. Before, the island's half second stood as the
+  flight time, and the miss counted as bad luck.
+- Two shoot calls with one salvo number at one time no longer swap their shells' volleys: the `shot` rows of a
+  volley now hold its own shells (before, a 6+2 split could show as 4+4).
+- A hit the reader could not place on a hull, found on the target by the volley's analysis, names that target on
+  its `impact` row.
 
 ## 0.15.0
 

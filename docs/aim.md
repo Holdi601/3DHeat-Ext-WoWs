@@ -21,7 +21,13 @@ spread. This works for every ship whose shells the recording client saw, not onl
     (`aimSideError`).
 - **Where each shell ended** (`impact` rows, linked by `shotId`): water, land, or a ship with its hit type. The
   server tells a client about ends near it and about hits on ships it can see. A volley with no end at all has no
-  hit count (`endsSeen` 0).
+  hit count (`endsSeen` 0). A shell that ended off any ship before 0.8 of the aim's range was stopped on its way,
+  mostly by an island (`stopped`, the volley's count). Its end says nothing of the flight time (`seconds` is from
+  the shells that flew on). When most of a volley stopped so and none hit, cover took it, not the aim or luck:
+  `reason` `cover`, and its luck is not judged (`luckJudged` 0).
+- A hit the reader could not place on a hull (struck far from the middle, or the target's position a little old)
+  whose volley's analysis found the target there gets that target on its `impact` row, so the salvo's `hits` and
+  its impacts agree.
 - **The aim of every ship**, coarsely (`aim` rows: bearing in 1.4° steps, distance in 5.9-unit steps), and the
   recording player's camera (kept in the sidecar). The volley's centre is the better aim for everyone: the turrets
   lag behind the camera.

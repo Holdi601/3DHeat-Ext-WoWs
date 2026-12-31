@@ -142,7 +142,7 @@ AIM_COLUMNS = {
     "closeRange": "i", "targetHow": "s", "alsoNear": "s", "hitsOther": "i", "targetYaw": "f", "targetLength": "f",
     "aimSide": "f", "aimRange": "f", "leadX": "f", "leadZ": "f", "leadSide": "f", "leadRange": "f", "turnSide": "f",
     "turnRange": "f", "targetTurned": "i", "turnDegrees": "f", "speedChange": "f", "hits": "i", "hitsExpected": "f",
-    "hitsBest": "f", "luckP": "f", "luckBelow": "f", "luckAt": "f", "luckRho": "f", "luckJudged": "i", "spreadP": "f", "endsSeen": "i",
+    "hitsBest": "f", "luckP": "f", "luckBelow": "f", "luckAt": "f", "luckRho": "f", "luckJudged": "i", "spreadP": "f", "endsSeen": "i", "stopped": "i",
     "targetSideSpeed": "f", "targetHeight": "f", "targetBeam": "f", "salvoHit": "i",
 }  # fmt: skip
 COLUMNS.update(AIM_COLUMNS)
@@ -466,10 +466,10 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
     vol = aim.group(dec.salvoes, lambda o, pid: ammo(o, pid, "shell").get("weapon")) if aim is not None else {}
 
     shots_by: dict[tuple[int, int], list[tuple[float, dict[str, Any]]]] = {}
-    for sv in dec.salvoes:
+    for j, sv in enumerate(dec.salvoes):
         for k, sh in enumerate(sv.items):
             about = ammo(sv.owner, sv.params, sv.kind)
-            place = vol.get((sv.owner, sv.salvo, sv.time, k), {})
+            place = vol.get((j, k), {})
             if sh.shot_id is not None:
                 shots_by.setdefault((sv.owner, sh.shot_id), []).append(
                     (sv.time, {**about, "shot": sv.salvo, **({"volley": place["volley"]} if place else {})}))
@@ -528,7 +528,7 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
             for sid in res.pop("hitShots", None) or ():
                 imp = impact_of.get((vo.owner, sid))
                 if imp is not None:
-                    imp.row["salvoHit"] = 1
+                    _volley_hit(imp, tgt, label, who)
             aimed = (res.pop("x"), res.pop("y"), res.pop("z"))
             add("salvo", vo.time, vo.owner, aimed, volley=vi, params=vo.params, shot=vo.shells[0].salvo,
                 alsoNear=label(also), **({"other": label(tgt), "otherVehicle": who(tgt)["vehicle"],
@@ -1081,6 +1081,18 @@ def ship_struck(e: st.Ended, p: tuple[float, float, float], tracks: dict, by_ent
     return ent, (fwd * SHIP_METRES, p[1] * SHIP_METRES, right * SHIP_METRES)
 
 
+def _volley_hit(imp: ev.Impact, target: int | None, label, who) -> None:
+    """
+    Marks an impact as one of its volley's hits (`salvoHit`). A hit the reader could not place on a hull (struck
+    far from the middle, or the target's position a little old) gets the target the volley's analysis found there,
+    so the salvo's hit count and its impacts agree.
+    """
+    imp.row["salvoHit"] = 1
+    if target is not None and not imp.row.get("otherVehicle"):
+        imp.row.update(other=label(target), otherVehicle=who(target)["vehicle"], otherType=who(target)["type"],
+                       damageKind=ev.hit_kind(imp.hit_type, imp.row.get("ammoType"), imp.row.get("ammoGame")))
+
+
 def _fresh(track: bw.Track | None, t: float | None) -> int | None:
     """The sample of `track` that says where it was at `t`: the last one by then, if it is recent."""
     if track is None or t is None:
@@ -1120,10 +1132,10 @@ class _Aim:
             self._disp[e] = am.disp_of(ent[arts[-1]]) if arts else None
         return self._disp[e]
 
-    def group(self, salvoes: list, weapon_of) -> dict[tuple[int, int, float, int], dict[str, Any]]:
-        """Volleys of the main battery; per shell (owner, salvo, time, index) its volley and ellipse offset."""
+    def group(self, salvoes: list, weapon_of) -> dict[tuple[int, int], dict[str, Any]]:
+        """Volleys of the main battery; per shell (place of its salvo in `salvoes`, index) its volley and ellipse offset."""
         self.volleys = [v for v in am.volleys(salvoes, weapon_of) if self.disp(v.owner) is not None]
-        out: dict[tuple[int, int, float, int], dict[str, Any]] = {}
+        out: dict[tuple[int, int], dict[str, Any]] = {}
         for n, v in enumerate(self.volleys):
             plane = am.plane_of(v.shells)
             d = self.disp(v.owner)

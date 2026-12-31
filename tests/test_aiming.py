@@ -77,6 +77,15 @@ def test_volleys_group_by_time_and_plane():
     assert am.volleys([a], lambda o, p: "secondary_gun") == []
 
 
+def test_two_shoot_calls_with_one_number_keep_their_own_shells():
+    # the game may send two calls with one salvo number at one time, aimed at two ranges
+    a = _salvo(10.0, 12, 5, [(0.0, 0.0, 400.0)] * 4, first_id=43)
+    b = _salvo(10.0, 12, 5, [(0.0, 0.0, 300.0)] * 2, first_id=47)
+    vs = am.volleys([a, b], lambda o, p: "main_gun")
+    keys = [{s.key: s.shot_id for s in v.shells} for v in vs]
+    assert keys == [{(0, 0): 43, (0, 1): 44, (0, 2): 45, (0, 3): 46}, {(1, 0): 47, (1, 1): 48}]
+
+
 def _ship(team: str, x: float, z: float, vx: float = 0.0, vz: float = 0.0, turn_at: float | None = None,
           length: float = 240.0) -> am.Ship:
     def at(t: float):
@@ -112,6 +121,21 @@ def test_analyse_a_volley_on_a_still_target():
     assert 0.0 <= r["luckP"] <= 1.0 and 0.0 <= r["spreadP"] <= 1.0
     assert r["dispH"] == pytest.approx(DISP.h(400.0), rel=0.01)
     assert r["closeRange"] == 0 and r["seconds"] == pytest.approx(7.0)
+
+
+def test_a_volley_stopped_by_an_island_is_cover_not_luck():
+    # 4 shells aimed 400 units out all end 40 units out, off any ship, half a second after firing
+    to = [(dx, 0.0, 400.0) for dx in (-1.0, -0.3, 0.3, 1.0)]
+    ships = {1: _ship("ally", 0.0, 0.0), 2: SimpleNamespace(**vars(_ship("enemy", 0.0, 400.0)))}
+    ships[2].at = lambda t: (0.0, 400.0, math.pi / 2)
+    ended = {(1, k): (10.5, 64, None, (0.0, 1.0, 40.0)) for k in range(4)}
+    r = am.analyse(_volley(to), DISP, SHELL, ships, ended, random.Random(4))
+    assert r["stopped"] == 4 and r["hits"] == 0 and r["reason"] == "cover" and r["luckJudged"] == 0
+    assert r["seconds"] > 3.0  # the flight to the aim, not the half second to the island
+    # one shell stopped, the rest flew on and missed: not cover
+    ended = {(1, 0): (10.5, 64, None, (0.0, 1.0, 40.0))}
+    r = am.analyse(_volley(to), DISP, SHELL, ships, ended, random.Random(4))
+    assert r["stopped"] == 1 and "reason" not in r
 
 
 def test_lead_and_manoeuvre_are_told_apart():
@@ -180,10 +204,10 @@ def test_the_readers_glue_rows_for_shots_and_the_volley():
     aim = _Aim(SimpleNamespace(table=table), {1: 11, 2: 12})
     sv = _salvo(10.0, 1, 1, [(-1.0, 0.5, 400.0), (1.0, -0.5, 400.0)])
     place = aim.group([sv], lambda o, p: "main_gun")
-    assert set(place) == {(1, 1, 10.0, 0), (1, 1, 10.0, 1)}
+    assert set(place) == {(0, 0), (0, 1)}
     h = DISP.h(400.0) / 30
-    assert place[(1, 1, 10.0, 0)]["aimH"] == pytest.approx(-1.0 / h, rel=0.02)
-    assert place[(1, 1, 10.0, 1)]["aimV"] == pytest.approx(-0.5 / (DISP.v(400.0) / 30), rel=0.02)
+    assert place[(0, 0)]["aimH"] == pytest.approx(-1.0 / h, rel=0.02)
+    assert place[(0, 1)]["aimV"] == pytest.approx(-0.5 / (DISP.v(400.0) / 30), rel=0.02)
     track = SimpleNamespace(time=np.arange(0.0, 30.0, 0.5), x=np.zeros(60), z=np.full(60, 400.0),
                             yaw=np.full(60, 1.5))
     ships = {2: aim.ship(2, "enemy", track), 1: aim.ship(1, "ally", SimpleNamespace(
@@ -250,3 +274,18 @@ def test_short_range_bias_and_luck_judged_from_8_km():
     far = am.analyse(_volley([(dx, dy, 400.0) for dx, dy in off]), DISP, SHELL,
                      {1: _ship("ally", 0.0, 0.0), 2: _ship("enemy", 0.0, 400.0)}, {}, rng)
     assert near["luckJudged"] == 0 and far["luckJudged"] == 1
+
+
+def test_a_volley_hit_the_reader_could_not_place_names_the_target():
+    from heat3d_ext_wows import events as ev
+    from heat3d_ext_wows.replay import _volley_hit
+
+    who = lambda e: {"vehicle": f"PXSC00{e}_Test", "type": "cruiser"}  # noqa: E731
+    label = lambda e: f"p{e}"  # noqa: E731
+    loose = ev.Impact({"shotId": 42, "ammoType": "AP", "ammoGame": "AP"}, 10.0, 1, None, 100, "main_gun", "AP", None, None)
+    _volley_hit(loose, 2, label, who)
+    assert loose.row["salvoHit"] == 1 and loose.row["otherVehicle"] == "PXSC002_Test" and loose.row["other"] == "p2"
+    assert loose.row["damageKind"] == ev.hit_kind(100, "AP", "AP")
+    named = ev.Impact({"shotId": 43, "otherVehicle": "PXSC003_Test"}, 10.0, 1, 3, 97, "main_gun", "AP", None, None)
+    _volley_hit(named, 2, label, who)
+    assert named.row["otherVehicle"] == "PXSC003_Test"
