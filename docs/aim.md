@@ -171,6 +171,10 @@ this match".
   battle's start, with no end (`inflTo` empty). The row's time is when the ship was first seen.
 - **Consumables while they work** (`onConsumableUsed`, cut short by `onConsumableInterrupted`): the spotter plane's
   longer range (and smaller spread where the game gives it), the main battery reload booster.
+- **A commander skill's triggered part while it was on** (`inflId` `skill:<name>:triggered`), for a ship whose class
+  has learnt exactly one trigger skill that is either on or off (an enemy in sight, more enemies than allies within
+  gun range, and the like): the ship's `triggeredSkillsData` is then that skill's own, 1 while on, 0 while off. A ship
+  whose number is ever anything else gets no such row.
 - **A map's or mode's buffs** (`inflKind` `buff`), such as those of a captured point or of a game mode, while the
   ship had them: the ship's `state.buffs` names each buff's entry in the parameter table and its level. Only buffs that
   change the main battery give rows; `events.buffs` in the match file counts all of them.
@@ -185,9 +189,9 @@ this match".
 - **The sizes** come from the game's parameter table in your install (`inflSizeSource` `game-files`). Without the
   install there are no rows.
 
-**Not written** (`selfCheck.influences.notRecorded`): a skill's part that works only once it triggers (when it
-triggered is not read yet: the replay holds one packed number per ship, `triggeredSkillsData`, whose parts are not
-worked out), and combat instructions. A ship that was never seen up close
+**Not written** (`selfCheck.influences.notRecorded`): the triggered part of a skill on a ship whose class has
+learnt several trigger skills, or one that counts (stacks, heat, time): the replay holds one packed number per ship,
+`triggeredSkillsData`, whose parts are not worked out for those; and combat instructions. A ship that was never seen up close
 has no fitting in the replay and gets no rows. A modifier of 1, and modifiers that do not touch the main battery
 (fire chance, detection, secondaries), give no row.
 

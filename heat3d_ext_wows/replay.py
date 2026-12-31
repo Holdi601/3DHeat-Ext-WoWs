@@ -725,6 +725,13 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
             events_found["buffs"] = len(had)
             if named is not None:
                 events_found["influences"] += infl.turret_rows(ev.modules(named), keep)
+            vehicle = defs.entities.get("Vehicle") if defs is not None else None
+            if vehicle is not None:
+                tp = vehicle.prop("triggeredSkillsData")
+                values = infl.trigger_values(creates, [c for c in calls if c.type == 7 and c.entity in fits], tp,
+                                             vehicle.properties[tp][1] if tp is not None else None)
+                events_found["triggered"] = infl.triggered_rows(table, fits, class_of_ship, values, keep)
+                events_found["influences"] += events_found["triggered"]
         links = Counter(k.get("matchedBy") for parts in kinds for k in parts)
         on_ship = [i for i in impacts if i.ship is not None]
         events_found["damageLinks"] = {

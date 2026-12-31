@@ -17,8 +17,10 @@ Where each part comes from:
   gives one per class), a consumable's `logic` (`modifiers`, `artilleryDistCoeff`, `boostCoeff`, `reloadBoostCoeff`).
 
 Only modifiers of the main battery's shooting become rows (`MODIFIERS`); a modifier of 1 changes nothing and is left
-out. A skill's part that works only once it triggers (`LogicTrigger`) is not written: when it triggered is not read
-yet, and a whole-battle row would claim more than the replay says (`NOT_RECORDED`).
+out. A skill's part that works only once it triggers (`LogicTrigger`) is written only where the replay settles when it
+was on (`triggered_rows`): the ship's `triggeredSkillsData` is one number packing every trigger skill of its class, and
+only for a ship whose class has exactly one such skill, of a kind that is either on or off, is that number the skill's
+own (1 on, 0 off). Every other ship's triggered parts stay out (`NOT_RECORDED`).
 """
 
 from __future__ import annotations
@@ -48,6 +50,9 @@ LOGIC: dict[tuple[str, str], str] = {
 }
 #: What World of Warships has that this converter does not write (yet): `selfCheck.influences.notRecorded`.
 NOT_RECORDED = ("triggered-skill", "combat-instruction")
+#: Trigger kinds that are on or off (seen as 1 and 0 in replays); others count stacks, heat or time.
+ON_OFF_TRIGGERS = {"entityIsVisibleTrigger", "entityIsInvisibleTrigger", "visibleEnemyWithinGsTrigger",
+                   "enemyWithinVisibilityTrigger", "EnemiesNotLessThanAlliesWithinGMTrigger", "activeAirDefense"}
 #: The module type of a main battery turret in `receiveHitLocationStateChange` ids (`events.MODULES`).
 MAIN_TURRET = 1
 
@@ -165,6 +170,72 @@ def rows(table: rg.Table, fits: dict[int, rg.Loadout | None], cls_of: Callable[[
             add(b.time, b.entity, **hi.row(what, hi.Span(b.time, b.until)))
             n += 1
     return n
+
+
+def trigger_skill(table: rg.Table, lo: rg.Loadout, cls: str) -> tuple[str, dict[str, Any]] | None:
+    """The one trigger skill a ship's class has learnt, as (name, its `LogicTrigger`); None for none or several."""
+    crew = table.get(lo.crew) or {}
+    skills = {int(s.get("skillType", -1)): (n, s) for n, s in (crew.get("Skills") or {}).items() if isinstance(s, dict)}
+    learnt = lo.skills[rg.CLASSES.index(cls)] if cls in rg.CLASSES and rg.CLASSES.index(cls) < len(lo.skills) else []
+    found = [(skills[st][0], skills[st][1].get("LogicTrigger") or {}) for st in learnt if st in skills
+             and str((skills[st][1].get("LogicTrigger") or {}).get("triggerType") or "")]
+    return found[0] if len(found) == 1 else None
+
+
+def triggered_rows(table: rg.Table, fits: dict[int, rg.Loadout | None], cls_of: Callable[[int], str],
+                   values: dict[int, list[tuple[float, int]]], add: Callable[..., None]) -> int:
+    """
+    A row per span in which a ship's one on-or-off trigger skill was on, where it changes the main battery: `values`
+    are each ship's `triggeredSkillsData` changes (time, number). A ship whose number is ever more than 1 gets none.
+    """
+    n = 0
+    for e, changes_ in values.items():
+        lo = fits.get(e)
+        if lo is None or not changes_ or any(v not in (0, 1) for _, v in changes_):
+            continue
+        cls = cls_of(e)
+        found = trigger_skill(table, lo, cls)
+        if found is None or found[1].get("triggerType") not in ON_OFF_TRIGGERS:
+            continue
+        name, logic = found
+        for key, on, f, effect in changes(logic.get("modifiers"), cls):
+            what = hi.Influence(f"skill:{name}:triggered", name, "skill", effect, MODIFIERS[key][0], factor=round(f, 4),
+                                size_source="game-files", on=on)
+            for sp in hi.on_off(changes_):
+                add(sp.start, e, **hi.row(what, sp))
+                n += 1
+    return n
+
+
+def trigger_values(creates: list[tuple[float, int, dict[str, Any]]], updates: list[Any], prop: int | None,
+                   kind: Any) -> dict[int, list[tuple[float, int]]]:
+    """Each ship's `triggeredSkillsData` (a pickled number) as (time, number), from its create packets and updates."""
+    from . import bigworld as bw
+    from . import entitydefs as ed
+
+    out: dict[int, list[tuple[float, int]]] = {}
+
+    def put(t: float, e: int, blob: Any) -> None:
+        try:
+            v = bw.unpickle(blob) if isinstance(blob, (bytes, bytearray)) else None
+        except Exception:  # noqa: BLE001 - a blob that is no pickle says nothing
+            return
+        if isinstance(v, int) and not isinstance(v, bool):
+            out.setdefault(e, []).append((t, v))
+
+    for t, e, props in creates:
+        if "triggeredSkillsData" in props:
+            put(t, e, props["triggeredSkillsData"])
+    if prop is not None and kind is not None:
+        for c in updates:
+            if c.method == prop:
+                try:
+                    put(c.time, c.entity, ed.Reader(c.args).read(kind))
+                except (ValueError, IndexError):
+                    continue
+    for v in out.values():
+        v.sort(key=lambda x: x[0])
+    return out
 
 
 def turret_spans(changes: Iterable[tuple[Any, str]], end: float | None = None) -> list[tuple[int, int, str, float, float | None]]:

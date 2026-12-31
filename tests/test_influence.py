@@ -119,3 +119,46 @@ def test_a_main_turret_out_of_action_hinders_until_it_works_again_and_a_destroye
         ("turret-out:2", "Main turret 2 out of action", "damage", -1)
     assert (first["inflFrom"], first["inflTo"]) == (10.0, 40.0)
     assert out[1]["inflId"] == "turret-destroyed:1" and "inflTo" not in out[1]
+
+
+def _trigger_table(second_trigger=False):
+    skills = {"TriggerSpeedAccuracy": {"skillType": 3, "modifiers": {}, "LogicTrigger": {
+        "triggerType": "EnemiesNotLessThanAlliesWithinGMTrigger", "modifiers": {"GMIdealRadius": 0.9, "speedCoef": 1.08}}}}
+    if second_trigger:
+        skills["TriggerGmReload"] = {"skillType": 4, "modifiers": {}, "LogicTrigger": {
+            "triggerType": "entityIsVisibleTrigger", "modifiers": {"GMShotDelay": 0.9}}}
+    return rg.Table({**TABLE, "PCW_Crew": {"id": 30, "typeinfo": {"type": "Crew"}, "Skills": skills}})
+
+
+def test_a_ships_one_on_off_trigger_skill_is_on_while_its_number_says_1():
+    out = []
+    lo = loadout(skills=[[], [], [3], [], [], []])
+    n = infl.triggered_rows(_trigger_table(), {7: lo}, lambda e: "Cruiser", {7: [(10.0, 1), (20.0, 0), (30.0, 1)]},
+                            lambda t, e, **kw: out.append({"time": t, **kw}))
+    assert n == 2
+    assert [(r["inflFrom"], r.get("inflTo")) for r in out] == [(10.0, 20.0), (30.0, None)]
+    r = out[0]
+    assert (r["inflId"], r["inflKind"], r["inflWhat"], r["inflFactor"], r["inflEffect"]) == \
+        ("skill:TriggerSpeedAccuracy:triggered", "skill", "spread", 0.9, 1)
+
+
+def test_no_triggered_rows_where_the_number_packs_several_skills_or_says_more_than_on_and_off():
+    out = []
+    add = lambda t, e, **kw: out.append(kw)  # noqa: E731
+    two = loadout(skills=[[], [], [3, 4], [], [], []])
+    assert infl.triggered_rows(_trigger_table(True), {7: two}, lambda e: "Cruiser", {7: [(10.0, 1)]}, add) == 0
+    one = loadout(skills=[[], [], [3], [], [], []])
+    assert infl.triggered_rows(_trigger_table(), {7: one}, lambda e: "Cruiser", {7: [(10.0, 1), (12.0, 2)]}, add) == 0
+    assert out == []
+
+
+def test_trigger_numbers_are_read_from_the_pickles_of_create_packets_and_updates():
+    import pickle
+
+    from heat3d_ext_wows import bigworld as bw
+    from heat3d_ext_wows import entitydefs as ed
+
+    blob = pickle.dumps(1, protocol=2)
+    update = bw.Call(7, 20.0, 7, 52, bytes([len(pickle.dumps(0, protocol=2))]) + pickle.dumps(0, protocol=2))
+    got = infl.trigger_values([(5.0, 7, {"triggeredSkillsData": blob})], [update], 52, ed.Type("user", of=ed.Type("bytes")))
+    assert got == {7: [(5.0, 1), (20.0, 0)]}

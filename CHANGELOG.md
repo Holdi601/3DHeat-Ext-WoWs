@@ -12,6 +12,8 @@
   metadata), never in the main table: fitted items from the ship's state, consumables while they work, `shootShift`
   as `inflOn` `incoming`; sizes from GameParams; `selfCheck.influences` names the file. Triggered skill
   parts and combat instructions are listed as not recorded.
+- A commander skill's triggered part while it was on (`skill:<name>:triggered`), for ships whose class has learnt exactly one
+  on-or-off trigger skill: `triggeredSkillsData` is then that skill's own (1 on, 0 off).
 - A main battery turret out of action or destroyed, from the ship's module states, until it works again (`turret-out:<n>`,
   `turret-destroyed:<n>`, `inflKind` `damage`).
 - A map's or mode's buffs (`state.buffs.buffItems`, read from the ship's create packet, its `state` updates and the
