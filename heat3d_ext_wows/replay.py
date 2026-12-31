@@ -723,6 +723,8 @@ def read(buf: bytes | bw.Replay, name: str = "replay", ship_names: dict[str, str
             events_found["influences"] = infl.rows(table, fits, class_of_ship, uses, first,
                                                    float(start) if start is not None else 0.0, keep, had)
             events_found["buffs"] = len(had)
+            if named is not None:
+                events_found["influences"] += infl.turret_rows(ev.modules(named), keep)
         links = Counter(k.get("matchedBy") for parts in kinds for k in parts)
         on_ship = [i for i in impacts if i.ship is not None]
         events_found["damageLinks"] = {

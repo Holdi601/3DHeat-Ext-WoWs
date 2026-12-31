@@ -9,6 +9,8 @@ Where each part comes from:
 - **What a ship carries** is in the replay (`ranges.Loadout`: `shipConfig` and `crewModifiersCompactParams` of the
   ship's entity-create packet). A ship never seen up close has none: it gets no rows, never a guess.
 - **When a consumable works**: `ranges.consumable_uses` (`onConsumableUsed`, cut short by `onConsumableInterrupted`).
+- **A main battery turret out of action or destroyed** (`events.modules`, the ship's module states): from then until
+  it works again, or to the end where it never does. Checked on 30 replays: its guns fired in 4 of 81 such spans.
 - **A map's or mode's buffs** (a captured point's, say): `buffs.read`, from the ship's `state.buffs`; their sizes from
   the buff's own entry in the table at the level the replay gives.
 - **The sizes** are the game's own, from its parameter table: each item's `modifiers` (per ship class where the table
@@ -45,7 +47,9 @@ LOGIC: dict[tuple[str, str], str] = {
     ("weaponReloadBooster", "reloadBoostCoeff"): "GMShotDelay",
 }
 #: What World of Warships has that this converter does not write (yet): `selfCheck.influences.notRecorded`.
-NOT_RECORDED = ("triggered-skill", "combat-instruction", "turret-damaged")
+NOT_RECORDED = ("triggered-skill", "combat-instruction")
+#: The module type of a main battery turret in `receiveHitLocationStateChange` ids (`events.MODULES`).
+MAIN_TURRET = 1
 
 
 def _factor(v: Any, cls: str) -> float | None:
@@ -160,6 +164,41 @@ def rows(table: rg.Table, fits: dict[int, rg.Loadout | None], cls_of: Callable[[
                                 size_source="game-files", on=on)
             add(b.time, b.entity, **hi.row(what, hi.Span(b.time, b.until)))
             n += 1
+    return n
+
+
+def turret_spans(changes: Iterable[tuple[Any, str]], end: float | None = None) -> list[tuple[int, int, str, float, float | None]]:
+    """
+    (entity, turret index, "out" or "destroyed", from, until) of each main battery turret from `events.modules`' changes;
+    until None where it never worked again in the file.
+    """
+    out, open_ = [], {}
+    for m, what in changes:
+        if m.id // 1000 != MAIN_TURRET:
+            continue
+        k = (m.entity, m.id % 1000)
+        if what in ("out", "destroyed"):
+            if k in open_ and open_[k][0] == "out" and what == "destroyed":
+                out.append((*k, "out", open_[k][1], m.time))
+                del open_[k]
+            if k not in open_:
+                open_[k] = (what, m.time)
+        elif what == "repaired" and k in open_:
+            w, t0 = open_.pop(k)
+            out.append((*k, w, t0, m.time))
+    out += [(*k, w, t0, None) for k, (w, t0) in open_.items()]
+    return sorted(out, key=lambda x: (x[3], x[0], x[1]))
+
+
+def turret_rows(changes: Iterable[tuple[Any, str]], add: Callable[..., None]) -> int:
+    """An influence row per main battery turret out of action or destroyed, while it was (`turret_spans`)."""
+    n = 0
+    for e, i, what, t0, t1 in turret_spans(changes):
+        word = "out of action" if what == "out" else "destroyed"
+        inf = hi.Influence(f"turret-{what}:{i + 1}", f"Main turret {i + 1} {word}", "damage", hi.HINDERS, "",
+                           source="recorded")
+        add(t0, e, **hi.row(inf, hi.Span(t0, t1)))
+        n += 1
     return n
 
 

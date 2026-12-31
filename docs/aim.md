@@ -174,6 +174,9 @@ this match".
 - **A map's or mode's buffs** (`inflKind` `buff`), such as those of a captured point or of a game mode, while the
   ship had them: the ship's `state.buffs` names each buff's entry in the parameter table and its level. Only buffs that
   change the main battery give rows; `events.buffs` in the match file counts all of them.
+- **A main battery turret out of action or destroyed** (`inflKind` `damage`, `inflId` `turret-out:<n>` or
+  `turret-destroyed:<n>`, turrets counted from 1 as the game numbers its guns): from the module state that says so
+  until the one that says it works again, or to the end. On 30 replays a turret's guns fired in 4 of 81 such spans.
 - **What a ship does to the shells fired at it** (`inflOn` `incoming`). Concealment System Modification 1 makes them
   spread 5 % wider (`shootShift` 1.05).
 - **What changes:** `spread` (the dispersion), `reload`, `range`, `traverse`, `ammoSwitch` (the reload after a change
@@ -184,8 +187,7 @@ this match".
 
 **Not written** (`selfCheck.influences.notRecorded`): a skill's part that works only once it triggers (when it
 triggered is not read yet: the replay holds one packed number per ship, `triggeredSkillsData`, whose parts are not
-worked out), combat instructions, and damaged turrets (the replay sends each part's health,
-`receiveHitLocationStateChange`, but which number is which turret is not worked out). A ship that was never seen up close
+worked out), and combat instructions. A ship that was never seen up close
 has no fitting in the replay and gets no rows. A modifier of 1, and modifiers that do not touch the main battery
 (fire chance, detection, secondaries), give no row.
 

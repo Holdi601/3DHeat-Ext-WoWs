@@ -101,3 +101,21 @@ def test_the_main_table_has_no_influence_columns():
     from heat3d_ext_wows import replay
 
     assert not any(c.startswith("infl") for c in replay.COLUMNS)
+
+
+def test_a_main_turret_out_of_action_hinders_until_it_works_again_and_a_destroyed_one_to_the_end():
+    from heat3d_ext_wows.named import Module
+
+    def m(t, mid, e=7):
+        return Module(t, e, mid, 0.5, 0, 0.0)
+
+    changes = [(m(10.0, 1001), "out"), (m(40.0, 1001), "repaired"), (m(50.0, 1000), "destroyed"),
+               (m(60.0, 2003), "out"), (m(70.0, 1002), "damaged")]
+    assert infl.turret_spans(changes) == [(7, 1, "out", 10.0, 40.0), (7, 0, "destroyed", 50.0, None)]
+    out = []
+    assert infl.turret_rows(changes, lambda t, e, **kw: out.append({"time": t, **kw})) == 2
+    first = out[0]
+    assert (first["inflId"], first["inflName"], first["inflKind"], first["inflEffect"]) == \
+        ("turret-out:2", "Main turret 2 out of action", "damage", -1)
+    assert (first["inflFrom"], first["inflTo"]) == (10.0, 40.0)
+    assert out[1]["inflId"] == "turret-destroyed:1" and "inflTo" not in out[1]
